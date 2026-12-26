@@ -1,4 +1,4 @@
 {}
-  :calcit-version |>=0.80.5
-  :version |0.1.0
+  :calcit-version |>=0.80.6
+  :version |0.2.0
   :dependencies $ {}
