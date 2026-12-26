@@ -14,6 +14,131 @@
       :feature-policy $ {} $ :dynamic :error
       :modules $ []
   :files $ {}
+    'unionid.client $ %{} 'FileEntry
+      :defs $ {}
+        'UnidBackend $ %{} 'CodeEntry
+          :doc "|Polymorphic unionid execution backend dispatching either to WASI outbound HTTP or an in-memory pure Static-Core mock store."
+          :code $ quote $ defenum UnidBackend (:wasi unionid.wasi/UnidClientConfig) (:mock unionid.mock/UnidMockStore)
+          :schema $ quote EnumDef
+        'collect-pages $ %{} 'CodeEntry
+          :doc "|Execute a bounded paginated query across a UnidBackend up to max-pages using next-page-spec."
+          :code $ quote $ defn collect-pages (backend req max-pages)
+            collect-pages-with req max-pages $ fn (page-req) (execute-backend backend page-req)
+          :schema $ quote $ Fn UnidBackend UnidRequest UInt32
+            -> $ Result
+              List $ Map String UnidValue
+              , UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |backend-multi-page-and-max-pages-guard)
+            :code $ quote $ do
+              let
+                  cols $ [] $ ColumnMeta :name |id :ty |int
+                  r1 $ {} $ |id (unid-int-str |101)
+                  r2 $ {} $ |id (unid-int-str |102)
+                  r3 $ {} $ |id (unid-int-str |103)
+                  p1-resp $ with-response-page
+                    mock-response cols $ [] r1 r2
+                    PageInfo :limit 2 :direction (PageDirection :forward) :snapshot-sequence |7 :next-cursor (Some |cur-p2) :previous-cursor None :has-more true
+                  p2-resp $ with-response-page
+                    mock-response cols $ [] r3
+                    PageInfo :limit 2 :direction (PageDirection :forward) :snapshot-sequence |7 :next-cursor None :previous-cursor (Some |cur-p1) :has-more false
+                  store $ -> (empty-mock-store) (with-mock-response "|from audit_logs" p1-resp) (with-mock-cursor-response |cur-p2 p2-resp)
+                  backend $ mock-backend store
+                  req $ with-page (query-request |audit-1 "|from audit_logs\nsort id") (page-forward 2)
+                assert=
+                  collect-pages backend req $ assert-type 5 UInt32
+                  Result :ok $ [] r1 r2 r3
+                match
+                  collect-pages backend req $ assert-type 1 UInt32
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |pagination_limit_exceeded
+                , true
+        'dispatch-wasi-execute $ %{} 'CodeEntry
+          :doc "|Target-aware WASI execute dispatch keeping defwasm-import out of non-WASI JavaScript test bundles."
+          :code $ quote $ defmacro dispatch-wasi-execute (cfg-expr req-expr)
+            if
+              = (&get-calcit-running-mode) :js
+              quasiquote $ let
+                  _ ~cfg-expr
+                  _ ~req-expr
+                Result :err $ unid-error |E_UPSTREAM_UNSUPPORTED "|unionid.wasi outbound HTTP requires a WASI calcit:http/upstream@0.1.0 host; use UnidBackend :mock on JavaScript"
+              quasiquote $ execute ~cfg-expr ~req-expr
+          :schema $ quote $ Macro (Expr UnidClientConfig) (Expr UnidRequest)
+            -> $ Expr $ Result UnidResponse UnidError
+            :capabilities :platform-read
+        'dispatch-wasi-health $ %{} 'CodeEntry
+          :doc "|Target-aware WASI health dispatch keeping defwasm-import out of non-WASI JavaScript test bundles."
+          :code $ quote $ defmacro dispatch-wasi-health (cfg-expr)
+            if
+              = (&get-calcit-running-mode) :js
+              quasiquote $ let
+                  _ ~cfg-expr
+                Result :err $ unid-error |E_UPSTREAM_UNSUPPORTED "|unionid.wasi outbound HTTP requires a WASI calcit:http/upstream@0.1.0 host; use UnidBackend :mock on JavaScript"
+              quasiquote $ health ~cfg-expr
+          :schema $ quote $ Macro (Expr UnidClientConfig)
+            -> $ Expr $ Result HealthStatus UnidError
+            :capabilities :platform-read
+        'execute-backend $ %{} 'CodeEntry
+          :doc "|Execute a UnidRequest through a polymorphic UnidBackend (:wasi or :mock)."
+          :code $ quote $ defn execute-backend (backend req)
+            match backend
+              (:wasi cfg) (dispatch-wasi-execute cfg req)
+              (:mock store) (mock-execute store req)
+          :schema $ quote $ Fn UnidBackend UnidRequest
+            -> $ Result UnidResponse UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |polymorphic-mock-and-health-backend)
+            :code $ quote $ do
+              let
+                  cols $ [] $ ColumnMeta :name |title :ty |text
+                  row1 $ {} $ |title (unid-text "|ship unionid 0.2.0")
+                  store $ -> (empty-mock-store)
+                    with-mock-rows "|from releases" cols $ [] row1
+                    with-mock-read-only true
+                    with-mock-replayed-key |rel-0.2.0
+                  backend $ mock-backend store
+                  unhealthy-backend $ mock-backend $ with-mock-healthy store false
+                  req $ with-idempotency-key (query-request |rel-req-1 "|from releases\nselect {title}") |rel-0.2.0
+                assert= (health-backend backend)
+                  Result :ok $ HealthStatus :version 1 :ok true :read-only true
+                match (health-backend unhealthy-backend)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |E_UNAVAILABLE
+                match (execute-backend backend req)
+                  (:err err)
+                    assert= (:code err) |unexpected
+                  (:ok resp)
+                    do
+                      assert= (:request-id resp) |rel-req-1
+                      assert= (replayed-write? resp) true
+                      match (expect-single-row resp)
+                        (:err err)
+                          assert= (:code err) |unexpected
+                        (:ok row)
+                          assert= (row-text row |title) (Result :ok "|ship unionid 0.2.0")
+                , true
+        'health-backend $ %{} 'CodeEntry
+          :doc "|Probe readiness status through a polymorphic UnidBackend (:wasi or :mock)."
+          :code $ quote $ defn health-backend (backend)
+            match backend
+              (:wasi cfg) (dispatch-wasi-health cfg)
+              (:mock store) (mock-health store)
+          :schema $ quote $ Fn UnidBackend
+            -> $ Result HealthStatus UnidError
+        'mock-backend $ %{} 'CodeEntry
+          :doc "|Wrap a UnidMockStore into a pure in-memory UnidBackend for multi-backend unit tests."
+          :code $ quote $ defn mock-backend (store) (UnidBackend :mock store)
+          :schema $ quote $ Fn UnidMockStore (-> UnidBackend)
+        'wasi-backend $ %{} 'CodeEntry
+          :doc "|Wrap a UnidClientConfig into a production WASI UnidBackend."
+          :code $ quote $ defn wasi-backend (cfg) (UnidBackend :wasi cfg)
+          :schema $ quote $ Fn UnidClientConfig (-> UnidBackend)
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.client $ :require
+          unionid.wire :refer $ UnidValue unid-int-str unid-text row-int-str row-text
+          unionid.protocol :refer $ ColumnMeta HealthStatus IdempotencyInfo PageDirection PageInfo UnidError UnidRequest UnidResponse collect-pages-with expect-single-row first-row page-forward query-request replayed-write? unid-error with-idempotency-key with-page
+          unionid.mock :refer $ UnidMockRule UnidMockStore empty-mock-store mock-execute mock-health mock-response with-mock-cursor-response with-mock-default-response with-mock-error with-mock-healthy with-mock-read-only with-mock-replayed-key with-mock-response with-mock-rows with-response-page
+          unionid.wasi :refer $ UnidClientConfig default-client-config execute health
     'unionid.http-smoke $ %{} 'FileEntry
       :defs $ {}
         'empty-http-headers $ %{} 'CodeEntry
@@ -26,9 +151,16 @@
           :code $ quote $ defn handle-smoke (req)
             let
                 cfg $ default-client-config
+                backend $ wasi-backend cfg
                 headers $ empty-http-headers
               match (:path req)
                 |/health $ match (health cfg)
+                  (:ok st)
+                    Result :ok $ HttpResponse :status 200 :headers headers :body $ HttpBody :text
+                      if (:read-only st) |read-only |ready
+                  (:err err)
+                    Result :ok $ HttpResponse :status 502 :headers headers :body $ HttpBody :text (:code err)
+                |/backend-health $ match (health-backend backend)
                   (:ok st)
                     Result :ok $ HttpResponse :status 200 :headers headers :body $ HttpBody :text
                       if (:read-only st) |read-only |ready
@@ -41,22 +173,51 @@
                       Result :ok $ HttpResponse :status 200 :headers headers :body $ HttpBody :text (:message resp)
                     (:err err)
                       Result :ok $ HttpResponse :status 502 :headers headers :body $ HttpBody :text (:code err)
+                |/backend-single $ let
+                    q $ with-param (query-request |smoke-2 "|from tasks\nfilter id == $id\nselect {id}") |id $ unid-int-str |9007199254740993
+                  match (execute-backend backend q)
+                    (:ok resp)
+                      match (expect-single-row resp)
+                        (:ok _)
+                          Result :ok $ HttpResponse :status 200 :headers headers :body $ HttpBody :text |found
+                        (:err err)
+                          Result :ok $ HttpResponse :status 404 :headers headers :body $ HttpBody :text (:code err)
+                    (:err err)
+                      Result :ok $ HttpResponse :status 502 :headers headers :body $ HttpBody :text (:code err)
+                |/backend-pages $ let
+                    q $ with-page (query-request |smoke-3 "|from tasks\nsort id") (page-forward 50)
+                    max-pg $ assert-type 10 UInt32
+                  match (collect-pages backend q max-pg)
+                    (:ok rows)
+                      Result :ok $ HttpResponse :status 200 :headers headers :body $ HttpBody :text
+                        .to-string $ .len rows
+                    (:err err)
+                      Result :ok $ HttpResponse :status 502 :headers headers :body $ HttpBody :text (:code err)
                 _ $ Result :ok $ HttpResponse :status 404 :headers headers :body (HttpBody :text |not-found)
           :schema $ quote $ Fn HttpRequest
             -> $ Result HttpResponse String
       :ns $ %{} 'NsEntry $ :code
         quote $ ns unionid.http-smoke $ :require
           unionid.wire :refer $ unid-int-str
-          unionid.protocol :refer $ query-request with-param
+          unionid.protocol :refer $ expect-single-row page-forward query-request with-page with-param
           unionid.wasi :refer $ default-client-config execute health
+          unionid.client :refer $ collect-pages execute-backend health-backend wasi-backend
     'unionid.main $ %{} 'FileEntry
       :defs $ {}
         'main! $ %{} 'CodeEntry
           :doc "|Default pure Static-Core entry verifying wire and protocol namespaces without ambient I/O."
           :code $ quote $ defn main! ()
             let
+                cols $ [] $ ColumnMeta :name |id :ty |int
+                rows $ [] $ {}
+                  |id $ unid-int-str |9007199254740993
+                store $ with-mock-rows (empty-mock-store) "|from tasks" cols rows
+                backend $ mock-backend store
                 req $ with-param (query-request |init-check "|from tasks\nfilter id == $id") |id $ unid-int-str |9007199254740993
                 _ $ encode-request req
+                _ $ match (execute-backend backend req)
+                  (:ok resp) (expect-single-row resp)
+                  (:err err) (Result :err err)
               , &unit
           :schema $ quote $ Fn (-> Unit)
         'reload! $ %{} 'CodeEntry (:doc "|No-op reload hook for default library entry.")
@@ -64,9 +225,308 @@
           :schema $ quote $ Fn (-> Unit)
       :ns $ %{} 'NsEntry $ :code
         quote $ ns unionid.main $ :require
-          unionid.wire :refer $ UnidValue unid-int-str
-          unionid.protocol :refer $ query-request with-param encode-request
+          unionid.wire :refer $ UnidValue row-int-str unid-int-str unid-text
+          unionid.protocol :refer $ ColumnMeta encode-request expect-single-row query-request with-param
+          unionid.mock :refer $ empty-mock-store with-mock-rows
           unionid.wasi :refer $ default-client-config
+          unionid.client :refer $ execute-backend mock-backend
+    'unionid.mock $ %{} 'FileEntry
+      :defs $ {}
+        'UnidMockRule $ %{} 'CodeEntry
+          :doc "|In-memory query matching rule mapping an exact or substring query pattern to a mocked Result<UnidResponse, UnidError>."
+          :code $ quote $ defstruct UnidMockRule (:match-query String)
+            :response $ Result unionid.protocol/UnidResponse unionid.protocol/UnidError
+          :schema $ quote StructDef
+        'UnidMockStore $ %{} 'CodeEntry
+          :doc "|Pure Static-Core in-memory mock store for deterministic multi-backend unit testing without a live unionid server."
+          :code $ quote $ defstruct UnidMockStore
+            :rules $ List unionid.mock/UnidMockRule
+            :cursor-rules $ Map String $ Result unionid.protocol/UnidResponse unionid.protocol/UnidError
+            :default-response $ Option $ Result unionid.protocol/UnidResponse unionid.protocol/UnidError
+            :replayed-keys $ Set String
+            :healthy Bool
+            :read-only Bool
+          :schema $ quote StructDef
+        'empty-cursor-rules $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty Map of cursor tokens to mocked responses."
+          :code $ quote $ defn empty-cursor-rules () ({})
+          :schema $ quote $ Fn
+            -> $ Map String $ Result UnidResponse UnidError
+        'empty-mock-rules $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty List of UnidMockRule."
+          :code $ quote $ defn empty-mock-rules () ([])
+          :schema $ quote $ Fn
+            -> $ List UnidMockRule
+        'empty-mock-store $ %{} 'CodeEntry
+          :doc "|Construct an empty healthy writable UnidMockStore with no registered rules."
+          :code $ quote $ defn empty-mock-store ()
+            UnidMockStore :rules (empty-mock-rules) :cursor-rules (empty-cursor-rules) :default-response None :replayed-keys (empty-string-set) :healthy true :read-only false
+          :schema $ quote $ Fn (-> UnidMockStore)
+        'empty-string-set $ %{} 'CodeEntry (:doc "|Return a statically typed empty Set of String.")
+          :code $ quote $ defn empty-string-set () (#{})
+          :schema $ quote $ Fn
+            -> $ Set String
+        'find-exact-rule $ %{} 'CodeEntry
+          :doc "|Find the first rule whose :match-query equals query exactly."
+          :code $ quote $ defn find-exact-rule (rules query)
+            loop
+                xs rules
+              match (destruct-list xs)
+                (:none) None
+                (:some item tail)
+                  if
+                    = (:match-query item) query
+                    Some $ :response item
+                    recur tail
+          :schema $ quote $ Fn (List UnidMockRule) String
+            -> $ Option $ Result UnidResponse UnidError
+        'find-substring-rule $ %{} 'CodeEntry
+          :doc "|Find the first rule whose :match-query is a substring of query."
+          :code $ quote $ defn find-substring-rule (rules query)
+            loop
+                xs rules
+              match (destruct-list xs)
+                (:none) None
+                (:some item tail)
+                  if
+                    .includes? query $ :match-query item
+                    Some $ :response item
+                    recur tail
+          :schema $ quote $ Fn (List UnidMockRule) String
+            -> $ Option $ Result UnidResponse UnidError
+        'mock-execute $ %{} 'CodeEntry
+          :doc "|Execute a UnidRequest against an in-memory UnidMockStore, echoing request_id and simulating idempotency receipts."
+          :code $ quote $ defn mock-execute (store req)
+            let
+                cursor-match $ match (:page req)
+                  (:none) None
+                  (:some pg)
+                    match (:cursor pg)
+                      (:none) None
+                      (:some cur)
+                        .get (:cursor-rules store) cur
+                matched $ match cursor-match
+                  (:some res) (Some res)
+                  (:none)
+                    match
+                      find-exact-rule (:rules store) (:query req)
+                      (:some res) (Some res)
+                      (:none)
+                        match
+                          find-substring-rule (:rules store) (:query req)
+                          (:some res) (Some res)
+                          (:none) (:default-response store)
+              match matched
+                (:none)
+                  Result :err $ unid-error |E_MOCK_UNMATCHED $ str "|no mock rule matched unionid query: " (:query req)
+                (:some res)
+                  match res
+                    (:err err) (Result :err err)
+                    (:ok resp)
+                      Result :ok $ stamp-mock-response store req resp
+          :schema $ quote $ Fn UnidMockStore UnidRequest
+            -> $ Result UnidResponse UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |rules-request-id-echo-and-idempotency)
+            :code $ quote $ do
+              let
+                  cols $ [] (ColumnMeta :name |id :ty |int) (ColumnMeta :name |title :ty |text)
+                  todo-row $ {}
+                    |id $ unid-int-str |9007199254740993
+                    |title $ unid-text "|write unit tests"
+                  fallback-resp $ mock-response (empty-column-list) (empty-row-list)
+                  store0 $ -> (empty-mock-store)
+                    with-mock-rows "|from todos" cols $ [] todo-row
+                    with-mock-error "|delete todos" $ unid-error |E_FORBIDDEN "|deletes disabled"
+                    with-mock-replayed-key |idem-replayed-1
+                  store-with-fallback $ with-mock-default-response store0 $ Result :ok fallback-resp
+                  select-req $ query-request |req-select-99 "|from todos\nfilter id == 9007199254740993\nselect {id, title}"
+                  delete-req $ query-request |req-del-1 "|delete todos\nfilter id == 1"
+                  unmatched-req $ query-request |req-unknown "|from unknown_table"
+                  fresh-write $ with-idempotency-key (query-request |req-w1 "|from todos") |idem-fresh-1
+                  replayed-write $ with-idempotency-key (query-request |req-w2 "|from todos") |idem-replayed-1
+                match (mock-execute store0 select-req)
+                  (:err e)
+                    assert= (:code e) |unexpected
+                  (:ok resp)
+                    do
+                      assert= (:request-id resp) |req-select-99
+                      match (expect-single-row resp)
+                        (:err e)
+                          assert= (:code e) |unexpected
+                        (:ok row)
+                          do
+                            assert= (row-int-str row |id) (Result :ok |9007199254740993)
+                            assert= (row-text row |title) (Result :ok "|write unit tests")
+                assert= (mock-execute store0 delete-req)
+                  Result :err $ unid-error |E_FORBIDDEN "|deletes disabled"
+                match (mock-execute store0 unmatched-req)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |E_MOCK_UNMATCHED
+                match (mock-execute store-with-fallback unmatched-req)
+                  (:err e)
+                    assert= (:code e) |unexpected
+                  (:ok resp)
+                    do
+                      assert= (:request-id resp) |req-unknown
+                      assert= (first-row resp) None
+                match (mock-execute store0 fresh-write)
+                  (:err e)
+                    assert= (:code e) |unexpected
+                  (:ok resp)
+                    assert= (replayed-write? resp) false
+                match (mock-execute store0 replayed-write)
+                  (:err e)
+                    assert= (:code e) |unexpected
+                  (:ok resp)
+                    assert= (replayed-write? resp) true
+                , true
+        'mock-health $ %{} 'CodeEntry
+          :doc "|Return simulated HealthStatus from a UnidMockStore, or E_UNAVAILABLE when marked unhealthy."
+          :code $ quote $ defn mock-health (store)
+            if (:healthy store)
+              Result :ok $ HealthStatus :version 1 :ok true :read-only $ :read-only store
+              Result :err $ unid-error |E_UNAVAILABLE "|mock unionid store is marked unhealthy"
+          :schema $ quote $ Fn UnidMockStore
+            -> $ Result HealthStatus UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |healthy-readonly-and-unhealthy)
+            :code $ quote $ do
+              let
+                  s0 $ empty-mock-store
+                  s-ro $ with-mock-read-only s0 true
+                  s-down $ with-mock-healthy s0 false
+                assert= (mock-health s0)
+                  Result :ok $ HealthStatus :version 1 :ok true :read-only false
+                assert= (mock-health s-ro)
+                  Result :ok $ HealthStatus :version 1 :ok true :read-only true
+                match (mock-health s-down)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |E_UNAVAILABLE
+                , true
+        'mock-response $ %{} 'CodeEntry
+          :doc "|Build a baseline protocol v1 UnidResponse from column descriptors and wire rows."
+          :code $ quote $ defn mock-response (columns rows)
+            UnidResponse :version 1 :request-id |mock :message
+              str
+                .to-string $ .len rows
+                , "| row(s)"
+              , :columns columns :rows rows :affected-rows None :upsert-action None :page None :idempotency None :schema None
+          :schema $ quote $ Fn (List ColumnMeta)
+            List $ Map String UnidValue
+            -> UnidResponse
+        'stamp-mock-response $ %{} 'CodeEntry
+          :doc "|Echo :request-id from UnidRequest onto UnidResponse and populate simulated IdempotencyInfo when :idempotency-key is present."
+          :code $ quote $ defn stamp-mock-response (store req resp)
+            let
+                next-idem $ match (:idempotency-key req)
+                  (:none) (:idempotency resp)
+                  (:some key)
+                    if
+                      .includes? (:replayed-keys store) key
+                      match (:idempotency resp)
+                        (:some info)
+                          Some $ IdempotencyInfo :key key :digest (:digest info) :replayed true :committed-sequence (:committed-sequence info) :durability $ :durability info
+                        (:none)
+                          Some $ IdempotencyInfo :key key :digest |sha256:mock :replayed true :committed-sequence |1 :durability |durable
+                      match (:idempotency resp)
+                        (:some info) (Some info)
+                        (:none)
+                          Some $ IdempotencyInfo :key key :digest |sha256:mock :replayed false :committed-sequence |1 :durability |durable
+              UnidResponse :version (:version resp) :request-id (:request-id req) :message (:message resp) :columns (:columns resp) :rows (:rows resp) :affected-rows (:affected-rows resp) :upsert-action (:upsert-action resp) :page (:page resp) :idempotency next-idem :schema $ :schema resp
+          :schema $ quote $ Fn UnidMockStore UnidRequest UnidResponse (-> UnidResponse)
+        'upsert-mock-rule $ %{} 'CodeEntry
+          :doc "|Replace an existing UnidMockRule with the same :match-query or append next-rule in registration order."
+          :code $ quote $ defn upsert-mock-rule (rules next-rule)
+            loop
+                xs rules
+                replaced false
+                acc $ empty-mock-rules
+              match (destruct-list xs)
+                (:none)
+                  if replaced acc $ .append acc next-rule
+                (:some item tail)
+                  if
+                    = (:match-query item) (:match-query next-rule)
+                    recur tail true $ .append acc next-rule
+                    recur tail replaced $ .append acc item
+          :schema $ quote $ Fn (List UnidMockRule) UnidMockRule
+            -> $ List UnidMockRule
+        'with-mock-cursor-error $ %{} 'CodeEntry
+          :doc "|Register a cursor-specific UnidError for testing mid-stream pagination failures."
+          :code $ quote $ defn with-mock-cursor-error (store cursor err)
+            let
+                next-cursors $ .merge (:cursor-rules store)
+                  {} $ cursor $ Result :err err
+              UnidMockStore :rules (:rules store) :cursor-rules next-cursors :default-response (:default-response store) :replayed-keys (:replayed-keys store) :healthy (:healthy store) :read-only $ :read-only store
+          :schema $ quote $ Fn UnidMockStore String UnidError (-> UnidMockStore)
+        'with-mock-cursor-response $ %{} 'CodeEntry
+          :doc "|Register a cursor-specific UnidResponse for multi-page keyset pagination tests."
+          :code $ quote $ defn with-mock-cursor-response (store cursor resp)
+            let
+                next-cursors $ .merge (:cursor-rules store)
+                  {} $ cursor $ Result :ok resp
+              UnidMockStore :rules (:rules store) :cursor-rules next-cursors :default-response (:default-response store) :replayed-keys (:replayed-keys store) :healthy (:healthy store) :read-only $ :read-only store
+          :schema $ quote $ Fn UnidMockStore String UnidResponse (-> UnidMockStore)
+        'with-mock-default-response $ %{} 'CodeEntry
+          :doc "|Configure an optional fallback Result<UnidResponse, UnidError> when no query rule matches."
+          :code $ quote $ defn with-mock-default-response (store fallback)
+            UnidMockStore :rules (:rules store) :cursor-rules (:cursor-rules store) :default-response (Some fallback) :replayed-keys (:replayed-keys store) :healthy (:healthy store) :read-only $ :read-only store
+          :schema $ quote $ Fn UnidMockStore (Result UnidResponse UnidError) (-> UnidMockStore)
+        'with-mock-error $ %{} 'CodeEntry
+          :doc "|Register a mocked UnidError failure for queries matching match-query."
+          :code $ quote $ defn with-mock-error (store match-query err)
+            let
+                rule $ UnidMockRule :match-query match-query :response $ Result :err err
+                next-rules $ upsert-mock-rule (:rules store) rule
+              UnidMockStore :rules next-rules :cursor-rules (:cursor-rules store) :default-response (:default-response store) :replayed-keys (:replayed-keys store) :healthy (:healthy store) :read-only $ :read-only store
+          :schema $ quote $ Fn UnidMockStore String UnidError (-> UnidMockStore)
+        'with-mock-healthy $ %{} 'CodeEntry
+          :doc "|Set whether mock-health reports healthy readiness or an E_UNAVAILABLE error."
+          :code $ quote $ defn with-mock-healthy (store healthy)
+            UnidMockStore :rules (:rules store) :cursor-rules (:cursor-rules store) :default-response (:default-response store) :replayed-keys (:replayed-keys store) :healthy healthy :read-only $ :read-only store
+          :schema $ quote $ Fn UnidMockStore Bool (-> UnidMockStore)
+        'with-mock-read-only $ %{} 'CodeEntry
+          :doc "|Set the :read-only flag returned by mock-health when healthy."
+          :code $ quote $ defn with-mock-read-only (store read-only)
+            UnidMockStore :rules (:rules store) :cursor-rules (:cursor-rules store) :default-response (:default-response store) :replayed-keys (:replayed-keys store) :healthy (:healthy store) :read-only read-only
+          :schema $ quote $ Fn UnidMockStore Bool (-> UnidMockStore)
+        'with-mock-replayed-key $ %{} 'CodeEntry
+          :doc "|Mark an idempotency_key as already committed so mock-execute simulates an idempotent replay (:replayed true)."
+          :code $ quote $ defn with-mock-replayed-key (store key)
+            let
+                next-keys $ .include (:replayed-keys store) key
+              UnidMockStore :rules (:rules store) :cursor-rules (:cursor-rules store) :default-response (:default-response store) :replayed-keys next-keys :healthy (:healthy store) :read-only $ :read-only store
+          :schema $ quote $ Fn UnidMockStore String (-> UnidMockStore)
+        'with-mock-response $ %{} 'CodeEntry
+          :doc "|Register a mocked successful UnidResponse for queries matching match-query."
+          :code $ quote $ defn with-mock-response (store match-query resp)
+            let
+                rule $ UnidMockRule :match-query match-query :response $ Result :ok resp
+                next-rules $ upsert-mock-rule (:rules store) rule
+              UnidMockStore :rules next-rules :cursor-rules (:cursor-rules store) :default-response (:default-response store) :replayed-keys (:replayed-keys store) :healthy (:healthy store) :read-only $ :read-only store
+          :schema $ quote $ Fn UnidMockStore String UnidResponse (-> UnidMockStore)
+        'with-mock-rows $ %{} 'CodeEntry
+          :doc "|Register mocked columns and wire rows as a successful UnidResponse for queries matching match-query."
+          :code $ quote $ defn with-mock-rows (store match-query columns rows)
+            with-mock-response store match-query $ mock-response columns rows
+          :schema $ quote $ Fn UnidMockStore String (List ColumnMeta)
+            List $ Map String UnidValue
+            -> UnidMockStore
+        'with-response-idempotency $ %{} 'CodeEntry
+          :doc "|Attach IdempotencyInfo receipt metadata onto a mocked UnidResponse."
+          :code $ quote $ defn with-response-idempotency (resp idem)
+            UnidResponse :version (:version resp) :request-id (:request-id resp) :message (:message resp) :columns (:columns resp) :rows (:rows resp) :affected-rows (:affected-rows resp) :upsert-action (:upsert-action resp) :page (:page resp) :idempotency (Some idem) :schema $ :schema resp
+          :schema $ quote $ Fn UnidResponse IdempotencyInfo (-> UnidResponse)
+        'with-response-page $ %{} 'CodeEntry
+          :doc "|Attach PageInfo continuation metadata onto a mocked UnidResponse."
+          :code $ quote $ defn with-response-page (resp page)
+            UnidResponse :version (:version resp) :request-id (:request-id resp) :message (:message resp) :columns (:columns resp) :rows (:rows resp) :affected-rows (:affected-rows resp) :upsert-action (:upsert-action resp) :page (Some page) :idempotency (:idempotency resp) :schema $ :schema resp
+          :schema $ quote $ Fn UnidResponse PageInfo (-> UnidResponse)
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.mock $ :require
+          unionid.wire :refer $ UnidValue unid-int-str unid-text row-int-str row-text
+          unionid.protocol :refer $ ColumnMeta HealthStatus IdempotencyInfo PageDirection PageInfo SchemaIdentity UnidError UnidRequest UnidResponse empty-column-list empty-row-list expect-single-row first-row page-forward query-request replayed-write? unid-error with-idempotency-key with-page
     'unionid.protocol $ %{} 'FileEntry
       :defs $ {}
         'ColumnMeta $ %{} 'CodeEntry
@@ -127,6 +587,90 @@
             :idempotency $ Option unionid.protocol/IdempotencyInfo
             :schema $ Option unionid.protocol/SchemaIdentity
           :schema $ quote StructDef
+        'collect-pages-with $ %{} 'CodeEntry
+          :doc "|Execute a paginated query page by page using next-page-spec, accumulating rows up to max-pages and failing with UnidError :code 'pagination_limit_exceeded' if has-more remains true."
+          :code $ quote $ defn collect-pages-with (req max-pages exec-fn)
+            if (= max-pages 0)
+              Result :err $ unid-error |pagination_limit_exceeded "|collect-pages-with requires max-pages >= 1"
+              loop
+                  current-req req
+                  pages-fetched 0
+                  acc $ empty-row-list
+                match (exec-fn current-req)
+                  (:err err) (Result :err err)
+                  (:ok resp)
+                    let
+                        merged $ .concat acc $ :rows resp
+                        next-count $ + pages-fetched 1
+                      match (:page resp)
+                        (:none) (Result :ok merged)
+                        (:some pg)
+                          if
+                            not $ :has-more pg
+                            Result :ok merged
+                            if (>= next-count max-pages)
+                              Result :err $ unid-error |pagination_limit_exceeded $ str "|pagination exceeded max-pages limit (" (.to-string max-pages) "|) while has_more is still true"
+                              match (next-page-spec pg)
+                                (:some next-spec)
+                                  recur (with-page current-req next-spec) next-count merged
+                                (:none)
+                                  Result :err $ unid-error |E_PROTOCOL_PAGINATION "|unionid response reported has_more=true without next_cursor"
+          :schema $ quote $ Fn UnidRequest UInt32
+            Fn UnidRequest $ -> $ Result UnidResponse UnidError
+            -> $ Result
+              List $ Map String UnidValue
+              , UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |bounded-cursor-pagination-and-limit-guard)
+            :code $ quote $ do
+              let
+                  cols $ [] $ ColumnMeta :name |id :ty |int
+                  r1 $ {} $ |id (UnidValue :int-str |1)
+                  r2 $ {} $ |id (UnidValue :int-str |2)
+                  r3 $ {} $ |id (UnidValue :int-str |3)
+                  r4 $ {} $ |id (UnidValue :int-str |4)
+                  r5 $ {} $ |id (UnidValue :int-str |5)
+                  pg1 $ Some $ PageInfo :limit 2 :direction (PageDirection :forward) :snapshot-sequence |99 :next-cursor (Some |cur-1) :previous-cursor None :has-more true
+                  pg2 $ Some $ PageInfo :limit 2 :direction (PageDirection :forward) :snapshot-sequence |99 :next-cursor (Some |cur-2) :previous-cursor (Some |cur-0) :has-more true
+                  pg3 $ Some $ PageInfo :limit 2 :direction (PageDirection :forward) :snapshot-sequence |99 :next-cursor None :previous-cursor (Some |cur-1) :has-more false
+                  pg-broken $ Some $ PageInfo :limit 2 :direction (PageDirection :forward) :snapshot-sequence |99 :next-cursor None :previous-cursor None :has-more true
+                  paged-exec $ fn (req)
+                    fn-type $ Fn UnidRequest $ -> (Result UnidResponse UnidError)
+                    let
+                        cursor-opt $ match (:page req)
+                          (:none) None
+                          (:some sp) (:cursor sp)
+                      match cursor-opt
+                        (:none)
+                          Result :ok $ UnidResponse :version 1 :request-id (:request-id req) :message |p1 :columns cols :rows ([] r1 r2) :affected-rows None :upsert-action None :page pg1 :idempotency None :schema None
+                        (:some cur)
+                          if (= cur |cur-1)
+                            Result :ok $ UnidResponse :version 1 :request-id (:request-id req) :message |p2 :columns cols :rows ([] r3 r4) :affected-rows None :upsert-action None :page pg2 :idempotency None :schema None
+                            if (= cur |cur-2)
+                              Result :ok $ UnidResponse :version 1 :request-id (:request-id req) :message |p3 :columns cols :rows ([] r5) :affected-rows None :upsert-action None :page pg3 :idempotency None :schema None
+                              Result :err $ unid-error |E_CURSOR "|unexpected cursor"
+                  broken-cursor-exec $ fn (req)
+                    fn-type $ Fn UnidRequest $ -> (Result UnidResponse UnidError)
+                    Result :ok $ UnidResponse :version 1 :request-id (:request-id req) :message |broken :columns cols :rows ([] r1) :affected-rows None :upsert-action None :page pg-broken :idempotency None :schema None
+                  base-req $ with-page (query-request |list-items "|from items\nsort id") (page-forward 2)
+                assert=
+                  collect-pages-with base-req (assert-type 3 UInt32) paged-exec
+                  Result :ok $ [] r1 r2 r3 r4 r5
+                match
+                  collect-pages-with base-req (assert-type 2 UInt32) paged-exec
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |pagination_limit_exceeded
+                match
+                  collect-pages-with base-req (assert-type 0 UInt32) paged-exec
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |pagination_limit_exceeded
+                match
+                  collect-pages-with base-req (assert-type 3 UInt32) broken-cursor-exec
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |E_PROTOCOL_PAGINATION
+                , true
         'decode-column-meta $ %{} 'CodeEntry
           :doc "|Decode one column metadata object ({name, ty}) into ColumnMeta."
           :code $ quote $ defn decode-column-meta (raw)
@@ -528,6 +1072,50 @@
                         Some $ JsonValue :string |types
                   _ $ assert= true false
                 , true
+        'expect-single-row $ %{} 'CodeEntry
+          :doc "|Extract the unique row from a UnidResponse, returning UnidError :code 'not_found' when 0 rows and 'multiple_rows' when more than 1 row."
+          :code $ quote $ defn expect-single-row (resp)
+            let
+                rows $ :rows resp
+                n $ .len rows
+              if (= n 0)
+                Result :err $ unid-error |not_found "|expected exactly 1 row in unionid response, got 0"
+                if (> n 1)
+                  Result :err $ unid-error |multiple_rows $ str "|expected exactly 1 row in unionid response, got " (.to-string n)
+                  match (.first rows)
+                    (:some row) (Result :ok row)
+                    (:none)
+                      Result :err $ unid-error |not_found "|expected exactly 1 row in unionid response, got 0"
+          :schema $ quote $ Fn UnidResponse
+            -> $ Result (Map String UnidValue) UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |expect-single-row-0-1-2-and-first-row)
+            :code $ quote $ do
+              let
+                  cols $ [] $ ColumnMeta :name |id :ty |int
+                  row-a $ {} $ |id (UnidValue :int-str |9007199254740993)
+                  row-b $ {} $ |id (UnidValue :int-str |9007199254740994)
+                  resp-0 $ UnidResponse :version 1 :request-id |r0 :message "|0 row(s)" :columns cols :rows (empty-row-list) :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                  resp-1 $ UnidResponse :version 1 :request-id |r1 :message "|1 row(s)" :columns cols :rows ([] row-a) :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                  resp-2 $ UnidResponse :version 1 :request-id |r2 :message "|2 row(s)" :columns cols :rows ([] row-a row-b) :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                assert= (first-row resp-0) None
+                assert= (first-row resp-1) (Some row-a)
+                assert= (first-row resp-2) (Some row-a)
+                match (expect-single-row resp-0)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |not_found
+                assert= (expect-single-row resp-1) (Result :ok row-a)
+                match (expect-single-row resp-2)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |multiple_rows
+                , true
+        'first-row $ %{} 'CodeEntry
+          :doc "|Return the first decoded wire row from a UnidResponse, or None when rows is empty."
+          :code $ quote $ defn first-row (resp)
+            .first $ :rows resp
+          :schema $ quote $ Fn UnidResponse
+            -> $ Option $ Map String UnidValue
         'introspect-request $ %{} 'CodeEntry
           :doc "|Build a protocol v1 introspection UnidRequest for kind ('schema', 'tables', 'types', or 'storage')."
           :code $ quote $ defn introspect-request (request-id kind)
@@ -617,6 +1205,27 @@
           :code $ quote $ defn query-request (request-id query)
             UnidRequest :version 1 :request-id request-id :query query :params (empty-unid-map) :idempotency-key None :page None :schema None :introspect None
           :schema $ quote $ Fn String String (-> UnidRequest)
+        'replayed-write? $ %{} 'CodeEntry
+          :doc "|Return true when a mutation UnidResponse carries IdempotencyInfo with :replayed set to true."
+          :code $ quote $ defn replayed-write? (resp)
+            match (:idempotency resp)
+              (:none) false
+              (:some info) (:replayed info)
+          :schema $ quote $ Fn UnidResponse (-> Bool)
+          :tests $ [] $ %{} 'TestEntry (:name |detect-idempotent-replay)
+            :code $ quote $ do
+              let
+                  base-cols $ empty-column-list
+                  base-rows $ empty-row-list
+                  idem-false $ Some $ IdempotencyInfo :key |k-1 :digest |sha256:aaa :replayed false :committed-sequence |10 :durability |durable
+                  idem-true $ Some $ IdempotencyInfo :key |k-1 :digest |sha256:aaa :replayed true :committed-sequence |10 :durability |durable
+                  no-idem $ UnidResponse :version 1 :request-id |w0 :message |ok :columns base-cols :rows base-rows :affected-rows (Some 1) :upsert-action None :page None :idempotency None :schema None
+                  first-commit $ UnidResponse :version 1 :request-id |w1 :message |ok :columns base-cols :rows base-rows :affected-rows (Some 1) :upsert-action (Some |inserted) :page None :idempotency idem-false :schema None
+                  replayed-commit $ UnidResponse :version 1 :request-id |w2 :message |ok :columns base-cols :rows base-rows :affected-rows (Some 1) :upsert-action (Some |inserted) :page None :idempotency idem-true :schema None
+                assert= (replayed-write? no-idem) false
+                assert= (replayed-write? first-commit) false
+                assert= (replayed-write? replayed-commit) true
+                , true
         'request->json $ %{} 'CodeEntry
           :doc "|Convert a UnidRequest into its canonical unionid v1 JsonValue envelope."
           :code $ quote $ defn request->json (req)

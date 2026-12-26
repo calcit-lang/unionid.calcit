@@ -49,7 +49,7 @@ jobs:
           calcit calcit.cirru edit format
           git diff --exit-code -- calcit.cirru
           calcit calcit.cirru --check-only --all-defs --include-tests --deny-migration-warnings
-          calcit calcit.cirru --check-only --ns unionid.wire --ns unionid.protocol --static-core
+          calcit calcit.cirru --check-only --ns unionid.wire --ns unionid.protocol --ns unionid.mock --static-core
           calcit calcit.cirru analyze weak-types --summary-only --format json | jq -e '.data.summary.hits == 0'
           calcit calcit.cirru analyze weak-types --only coverage --coverage-level none,partial --summary-only --format json | jq -e '.data.summary.definitions == 0'
           calcit calcit.cirru test --backend native,js,wasm --require-match
