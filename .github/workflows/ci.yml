@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: calcit-lang/setup-calcit/.github/workflows/check-module.yml@v1.6.1
+    with:
+      entries: default
+      check-tests: true
+      check-docs: true
+      docs-files: README.md
+
+  verify-backends:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version: "24"
+
+      - name: Setup Calcit
+        uses: calcit-lang/setup-calcit@v1.6.1
+        with:
+          tools: calcit,caps
+          deps-file: deps.cirru
+          github-token: ${{ github.token }}
+
+      - name: Verify strict types, 100% full coverage, native/js/wasm tests, and WASI HTTP world
+        run: |
+          set -euo pipefail
+          calcit calcit.cirru edit format
+          git diff --exit-code -- calcit.cirru
+          calcit calcit.cirru --check-only --all-defs --include-tests --deny-migration-warnings
+          calcit calcit.cirru --check-only --ns unionid.wire --ns unionid.protocol --static-core
+          calcit calcit.cirru analyze weak-types --summary-only --format json | jq -e '.data.summary.hits == 0'
+          calcit calcit.cirru analyze weak-types --only coverage --coverage-level none,partial --summary-only --format json | jq -e '.data.summary.definitions == 0'
+          calcit calcit.cirru test --backend native,js,wasm --require-match
+          calcit calcit.cirru wasi --entry http-smoke --world http --check-only

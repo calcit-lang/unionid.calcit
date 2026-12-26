@@ -1,0 +1,1704 @@
+
+{}
+  :about "|Machine-generated snapshot. Do not edit directly — changes will be overwritten. Use `calcit query` to inspect and `calcit edit`/`calcit tree` to modify. Run `calcit docs agents --contract` before mutations; use `--full` for first orientation or changed contract digest. Manual edits must follow format and schema conventions, then run `calcit edit format`."
+  :package |unionid
+  :entries $ {}
+    :default $ {}
+      :description "|WASI HTTP incoming-handler smoke entry for unionid.wasi outbound composition"
+      :init-fn 'unionid.main/main!
+      :reload-fn 'unionid.main/reload!
+      :target :native
+      :feature-policy $ {} $ :dynamic :error
+      :modules $ []
+    :http-smoke $ {} (:init-fn 'unionid.http-smoke/handle-smoke) (:mode :native) (:reload-fn 'unionid.http-smoke/handle-smoke)
+      :feature-policy $ {} $ :dynamic :error
+      :modules $ []
+  :files $ {}
+    'unionid.http-smoke $ %{} 'FileEntry
+      :defs $ {}
+        'empty-http-headers $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty List of core HttpHeader."
+          :code $ quote $ defn empty-http-headers () ([])
+          :schema $ quote $ Fn
+            -> $ List HttpHeader
+        'handle-smoke $ %{} 'CodeEntry
+          :doc "|WASI HTTP incoming-handler smoke entry validating unionid.wasi outbound execute and health composition."
+          :code $ quote $ defn handle-smoke (req)
+            let
+                cfg $ default-client-config
+                headers $ empty-http-headers
+              match (:path req)
+                |/health $ match (health cfg)
+                  (:ok st)
+                    Result :ok $ HttpResponse :status 200 :headers headers :body $ HttpBody :text
+                      if (:read-only st) |read-only |ready
+                  (:err err)
+                    Result :ok $ HttpResponse :status 502 :headers headers :body $ HttpBody :text (:code err)
+                |/query $ let
+                    q $ with-param (query-request |smoke-1 "|from tasks\nfilter id == $id\nselect {id}") |id $ unid-int-str |9007199254740993
+                  match (execute cfg q)
+                    (:ok resp)
+                      Result :ok $ HttpResponse :status 200 :headers headers :body $ HttpBody :text (:message resp)
+                    (:err err)
+                      Result :ok $ HttpResponse :status 502 :headers headers :body $ HttpBody :text (:code err)
+                _ $ Result :ok $ HttpResponse :status 404 :headers headers :body (HttpBody :text |not-found)
+          :schema $ quote $ Fn HttpRequest
+            -> $ Result HttpResponse String
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.http-smoke $ :require
+          unionid.wire :refer $ unid-int-str
+          unionid.protocol :refer $ query-request with-param
+          unionid.wasi :refer $ default-client-config execute health
+    'unionid.main $ %{} 'FileEntry
+      :defs $ {}
+        'main! $ %{} 'CodeEntry
+          :doc "|Default pure Static-Core entry verifying wire and protocol namespaces without ambient I/O."
+          :code $ quote $ defn main! ()
+            let
+                req $ with-param (query-request |init-check "|from tasks\nfilter id == $id") |id $ unid-int-str |9007199254740993
+                _ $ encode-request req
+              , &unit
+          :schema $ quote $ Fn (-> Unit)
+        'reload! $ %{} 'CodeEntry (:doc "|No-op reload hook for default library entry.")
+          :code $ quote $ defn reload! () &unit
+          :schema $ quote $ Fn (-> Unit)
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.main $ :require
+          unionid.wire :refer $ UnidValue unid-int-str
+          unionid.protocol :refer $ query-request with-param encode-request
+          unionid.wasi :refer $ default-client-config
+    'unionid.protocol $ %{} 'FileEntry
+      :defs $ {}
+        'ColumnMeta $ %{} 'CodeEntry
+          :doc "|Ordered column name and unionid schema type descriptor in a query or returning response."
+          :code $ quote $ defstruct ColumnMeta (:name String) (:ty String)
+          :schema $ quote StructDef
+        'HealthStatus $ %{} 'CodeEntry
+          :doc "|Value-free readiness status returned by GET /v1/health."
+          :code $ quote $ defstruct HealthStatus (:version Number) (:ok Bool) (:read-only Bool)
+          :schema $ quote StructDef
+        'IdempotencyInfo $ %{} 'CodeEntry
+          :doc "|Mutation idempotency receipt metadata distinguishing first commit from deterministic replay."
+          :code $ quote $ defstruct IdempotencyInfo (:key String) (:digest String) (:replayed Bool) (:committed-sequence String) (:durability String)
+          :schema $ quote StructDef
+        'PageDirection $ %{} 'CodeEntry
+          :doc "|Keyset pagination traversal direction (:forward or :backward)."
+          :code $ quote $ defenum PageDirection (:forward) (:backward)
+          :schema $ quote EnumDef
+        'PageInfo $ %{} 'CodeEntry
+          :doc "|Pagination continuation metadata returned by unionid for a bounded page query."
+          :code $ quote $ defstruct PageInfo (:limit Number) (:direction unionid.protocol/PageDirection) (:snapshot-sequence String)
+            :next-cursor $ Option String
+            :previous-cursor $ Option String
+            :has-more Bool
+          :schema $ quote StructDef
+        'PageSpec $ %{} 'CodeEntry
+          :doc "|Structured keyset pagination request parameters (limit 1..=1000, direction, and optional opaque cursor token)."
+          :code $ quote $ defstruct PageSpec (:limit Number) (:direction unionid.protocol/PageDirection)
+            :cursor $ Option String
+          :schema $ quote StructDef
+        'SchemaIdentity $ %{} 'CodeEntry
+          :doc "|Database catalog schema revision and content hash precondition/metadata."
+          :code $ quote $ defstruct SchemaIdentity (:revision Number) (:hash String)
+          :schema $ quote StructDef
+        'UnidError $ %{} 'CodeEntry
+          :doc "|Structured unionid protocol, query, constraint, authentication, or transport error."
+          :code $ quote $ defstruct UnidError (:code String) (:message String)
+            :constraint $ Option String
+            :hint $ Option String
+          :schema $ quote StructDef
+        'UnidRequest $ %{} 'CodeEntry
+          :doc "|Transport-neutral unionid protocol v1 request envelope for POST /v1/query."
+          :code $ quote $ defstruct UnidRequest (:version Number) (:request-id String) (:query String)
+            :params $ Map String unionid.wire/UnidValue
+            :idempotency-key $ Option String
+            :page $ Option unionid.protocol/PageSpec
+            :schema $ Option unionid.protocol/SchemaIdentity
+            :introspect $ Option String
+          :schema $ quote StructDef
+        'UnidResponse $ %{} 'CodeEntry
+          :doc "|Decoded successful unionid protocol v1 response envelope with lossless typed rows and continuation metadata."
+          :code $ quote $ defstruct UnidResponse (:version Number) (:request-id String) (:message String)
+            :columns $ List unionid.protocol/ColumnMeta
+            :rows $ List $ Map String unionid.wire/UnidValue
+            :affected-rows $ Option Number
+            :upsert-action $ Option String
+            :page $ Option unionid.protocol/PageInfo
+            :idempotency $ Option unionid.protocol/IdempotencyInfo
+            :schema $ Option unionid.protocol/SchemaIdentity
+          :schema $ quote StructDef
+        'decode-column-meta $ %{} 'CodeEntry
+          :doc "|Decode one column metadata object ({name, ty}) into ColumnMeta."
+          :code $ quote $ defn decode-column-meta (raw)
+            match raw
+              (:object obj)
+                match (require-json-string-field obj |name)
+                  (:err msg) (Result :err msg)
+                  (:ok name)
+                    match (require-json-string-field obj |ty)
+                      (:err msg) (Result :err msg)
+                      (:ok ty)
+                        Result :ok $ ColumnMeta :name name :ty ty
+              _ $ Result :err "|column metadata entry must be a JSON object"
+          :schema $ quote $ Fn JsonValue
+            -> $ Result ColumnMeta String
+        'decode-columns-list $ %{} 'CodeEntry
+          :doc "|Decode a JSON array of column descriptors into List<ColumnMeta>."
+          :code $ quote $ defn decode-columns-list (items)
+            loop
+                xs items
+                acc $ empty-column-list
+              match (destruct-list xs)
+                (:none) (Result :ok acc)
+                (:some item tail)
+                  match (decode-column-meta item)
+                    (:err msg) (Result :err msg)
+                    (:ok col)
+                      recur tail $ .append acc col
+          :schema $ quote $ Fn (List JsonValue)
+            -> $ Result (List ColumnMeta) String
+        'decode-error-object $ %{} 'CodeEntry
+          :doc "|Decode a unionid error JSON object ({code, message, constraint?, hint?}) into UnidError."
+          :code $ quote $ defn decode-error-object (obj)
+            match (require-json-string-field obj |code)
+              (:err msg) (Result :err msg)
+              (:ok code)
+                match (require-json-string-field obj |message)
+                  (:err msg) (Result :err msg)
+                  (:ok message)
+                    match (opt-json-string-field obj |constraint)
+                      (:err msg) (Result :err msg)
+                      (:ok constraint)
+                        match (opt-json-string-field obj |hint)
+                          (:err msg) (Result :err msg)
+                          (:ok hint)
+                            Result :ok $ UnidError :code code :message message :constraint constraint :hint hint
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result UnidError String
+        'decode-failed-envelope $ %{} 'CodeEntry
+          :doc "|Extract a structured UnidError from a response object where ok is false."
+          :code $ quote $ defn decode-failed-envelope (obj)
+            match (.get obj |error)
+              (:some err-raw)
+                match err-raw
+                  (:object err-obj)
+                    match (decode-error-object err-obj)
+                      (:ok unid-err) unid-err
+                      (:err msg)
+                        unid-error |E_PROTOCOL_DECODE $ str "|malformed error object in response: " msg
+                  _ $ unid-error |E_PROTOCOL_DECODE "|field 'error' in failed response must be a JSON object"
+              (:none)
+                match (.get obj |message)
+                  (:some msg-raw)
+                    match msg-raw
+                      (:string msg) (unid-error |E_QUERY msg)
+                      _ $ unid-error |E_PROTOCOL "|protocol response reported ok=false without error object"
+                  (:none)
+                    unid-error |E_PROTOCOL "|protocol response reported ok=false without error object"
+          :schema $ quote $ Fn (Map String JsonValue) (-> UnidError)
+        'decode-health $ %{} 'CodeEntry
+          :doc "|Decode a GET /v1/health JSON payload into Result<HealthStatus, UnidError>."
+          :code $ quote $ defn decode-health (raw-text)
+            match (json:parse raw-text)
+              (:err parse-msg)
+                Result :err $ unid-error |E_PROTOCOL_DECODE $ str "|invalid JSON in unionid health response: " parse-msg
+              (:ok doc)
+                match doc
+                  (:object obj)
+                    match (require-json-bool-field obj |ok)
+                      (:err msg)
+                        Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                      (:ok ok-flag)
+                        if
+                          and (not ok-flag) (.contains-key? obj |error)
+                          Result :err $ decode-failed-envelope obj
+                          match (require-json-number-field obj |version)
+                            (:err msg)
+                              Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                            (:ok version)
+                              if
+                                not $ = version 1
+                                Result :err $ unid-error |E_PROTOCOL_VERSION $ str "|unsupported unionid health response version: " (.to-string version)
+                                match (require-json-bool-field obj |read_only)
+                                  (:err msg)
+                                    Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                  (:ok read-only)
+                                    Result :ok $ HealthStatus :version version :ok ok-flag :read-only read-only
+                  _ $ Result :err $ unid-error |E_PROTOCOL_DECODE "|unionid health response must be a JSON object"
+          :schema $ quote $ Fn String
+            -> $ Result HealthStatus UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |decode-health-and-auth-error)
+            :code $ quote $ do
+              assert= (decode-health "|{\"version\":1,\"ok\":true,\"read_only\":false}")
+                Result :ok $ HealthStatus :version 1 :ok true :read-only false
+              assert= (decode-health "|{\"version\":1,\"ok\":true,\"read_only\":true}")
+                Result :ok $ HealthStatus :version 1 :ok true :read-only true
+              assert=
+                decode-health "|{\"version\":1,\"ok\":false,\"error\":{\"code\":\"E_UNAUTHORIZED\",\"message\":\"missing or invalid bearer token\"}}"
+                Result :err $ unid-error |E_UNAUTHORIZED "|missing or invalid bearer token"
+              assert=
+                .err? $ decode-health |not-json
+                , true
+              , true
+        'decode-idempotency-object $ %{} 'CodeEntry
+          :doc "|Decode an idempotency receipt JSON object into IdempotencyInfo."
+          :code $ quote $ defn decode-idempotency-object (obj)
+            match (require-json-string-field obj |key)
+              (:err msg) (Result :err msg)
+              (:ok key)
+                match (require-json-string-field obj |digest)
+                  (:err msg) (Result :err msg)
+                  (:ok digest)
+                    match (require-json-bool-field obj |replayed)
+                      (:err msg) (Result :err msg)
+                      (:ok replayed)
+                        match (require-json-string-field obj |committed_sequence)
+                          (:err msg) (Result :err msg)
+                          (:ok committed-seq)
+                            match (require-json-string-field obj |durability)
+                              (:err msg) (Result :err msg)
+                              (:ok durability)
+                                Result :ok $ IdempotencyInfo :key key :digest digest :replayed replayed :committed-sequence committed-seq :durability durability
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result IdempotencyInfo String
+        'decode-opt-idempotency $ %{} 'CodeEntry
+          :doc "|Decode optional top-level 'idempotency' metadata from a response object."
+          :code $ quote $ defn decode-opt-idempotency (obj)
+            match (.get obj |idempotency)
+              (:none) (Result :ok None)
+              (:some raw)
+                match raw
+                  (:null) (Result :ok None)
+                  (:object idem-obj)
+                    .map (decode-idempotency-object idem-obj)
+                      fn (i) (Some i)
+                  _ $ Result :err "|field 'idempotency' must be a JSON object or null"
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result (Option IdempotencyInfo) String
+        'decode-opt-page-info $ %{} 'CodeEntry
+          :doc "|Decode optional top-level 'page' metadata from a response object."
+          :code $ quote $ defn decode-opt-page-info (obj)
+            match (.get obj |page)
+              (:none) (Result :ok None)
+              (:some raw)
+                match raw
+                  (:null) (Result :ok None)
+                  (:object pg-obj)
+                    .map (decode-page-info-object pg-obj)
+                      fn (p) (Some p)
+                  _ $ Result :err "|field 'page' must be a JSON object or null"
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result (Option PageInfo) String
+        'decode-opt-schema $ %{} 'CodeEntry
+          :doc "|Decode optional top-level 'schema' metadata from a response object."
+          :code $ quote $ defn decode-opt-schema (obj)
+            match (.get obj |schema)
+              (:none) (Result :ok None)
+              (:some raw)
+                match raw
+                  (:null) (Result :ok None)
+                  (:object sch-obj)
+                    .map (decode-schema-object sch-obj)
+                      fn (s) (Some s)
+                  _ $ Result :err "|field 'schema' must be a JSON object or null"
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result (Option SchemaIdentity) String
+        'decode-page-info-object $ %{} 'CodeEntry
+          :doc "|Decode a page metadata JSON object into PageInfo."
+          :code $ quote $ defn decode-page-info-object (obj)
+            match (require-json-number-field obj |limit)
+              (:err msg) (Result :err msg)
+              (:ok limit)
+                let
+                    dir-res $ match (.get obj |direction)
+                      (:none)
+                        Result :ok $ PageDirection :forward
+                      (:some dir-json)
+                        match dir-json
+                          (:string s) (str->page-direction s)
+                          _ $ Result :err "|page.direction must be a JSON string"
+                  match dir-res
+                    (:err msg) (Result :err msg)
+                    (:ok direction)
+                      match (require-json-string-field obj |snapshot_sequence)
+                        (:err msg) (Result :err msg)
+                        (:ok snap-seq)
+                          match (opt-json-string-field obj |next_cursor)
+                            (:err msg) (Result :err msg)
+                            (:ok next-cur)
+                              match (opt-json-string-field obj |previous_cursor)
+                                (:err msg) (Result :err msg)
+                                (:ok prev-cur)
+                                  match (require-json-bool-field obj |has_more)
+                                    (:err msg) (Result :err msg)
+                                    (:ok has-more)
+                                      Result :ok $ PageInfo :limit limit :direction direction :snapshot-sequence snap-seq :next-cursor next-cur :previous-cursor prev-cur :has-more has-more
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result PageInfo String
+        'decode-response $ %{} 'CodeEntry
+          :doc "|Decode a unionid protocol v1 JSON response string into Result<UnidResponse, UnidError>."
+          :code $ quote $ defn decode-response (raw-text)
+            match (json:parse raw-text)
+              (:err parse-msg)
+                Result :err $ unid-error |E_PROTOCOL_DECODE $ str "|invalid JSON in unionid response: " parse-msg
+              (:ok doc)
+                match doc
+                  (:object obj)
+                    match (require-json-bool-field obj |ok)
+                      (:err msg)
+                        Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                      (:ok ok-flag)
+                        if (not ok-flag)
+                          Result :err $ decode-failed-envelope obj
+                          match (require-json-number-field obj |version)
+                            (:err msg)
+                              Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                            (:ok version)
+                              if
+                                not $ = version 1
+                                Result :err $ unid-error |E_PROTOCOL_VERSION $ str "|unsupported unionid protocol response version: " (.to-string version)
+                                match (require-json-string-field obj |request_id)
+                                  (:err msg)
+                                    Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                  (:ok request-id)
+                                    match (require-json-string-field obj |message)
+                                      (:err msg)
+                                        Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                      (:ok message)
+                                        match (require-json-array-field obj |columns)
+                                          (:err msg)
+                                            Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                          (:ok cols-json)
+                                            match (decode-columns-list cols-json)
+                                              (:err msg)
+                                                Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                              (:ok columns)
+                                                match (require-json-array-field obj |rows)
+                                                  (:err msg)
+                                                    Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                                  (:ok rows-json)
+                                                    match (decode-rows-list rows-json)
+                                                      (:err msg)
+                                                        Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                                      (:ok rows)
+                                                        match (opt-json-number-field obj |affected_rows)
+                                                          (:err msg)
+                                                            Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                                          (:ok affected-rows)
+                                                            match (opt-json-string-field obj |upsert_action)
+                                                              (:err msg)
+                                                                Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                                              (:ok upsert-action)
+                                                                match (decode-opt-page-info obj)
+                                                                  (:err msg)
+                                                                    Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                                                  (:ok page-info)
+                                                                    match (decode-opt-idempotency obj)
+                                                                      (:err msg)
+                                                                        Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                                                      (:ok idem-info)
+                                                                        match (decode-opt-schema obj)
+                                                                          (:err msg)
+                                                                            Result :err $ unid-error |E_PROTOCOL_DECODE msg
+                                                                          (:ok schema-info)
+                                                                            Result :ok $ UnidResponse :version version :request-id request-id :message message :columns columns :rows rows :affected-rows affected-rows :upsert-action upsert-action :page page-info :idempotency idem-info :schema schema-info
+                  _ $ Result :err $ unid-error |E_PROTOCOL_DECODE "|unionid response must be a JSON object"
+          :schema $ quote $ Fn String
+            -> $ Result UnidResponse UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |decode-ok-page-idempotency-and-errors)
+            :code $ quote $ do
+              let
+                  page-payload "|{\"version\":1,\"request_id\":\"task-42\",\"ok\":true,\"message\":\"1 row(s)\",\"columns\":[{\"name\":\"id\",\"ty\":\"int\"},{\"name\":\"status\",\"ty\":\"Status\"}],\"rows\":[{\"id\":{\"type\":\"int\",\"value\":\"9007199254740993\"},\"status\":{\"type\":\"named\",\"type_id\":\"9\",\"value\":{\"type\":\"variant\",\"name\":\"Pending\",\"variant_id\":\"16\",\"args\":[]}}}],\"schema\":{\"revision\":2,\"hash\":\"sha256:def\"},\"page\":{\"limit\":100,\"direction\":\"forward\",\"snapshot_sequence\":\"42\",\"next_cursor\":\"u1.next.mac\",\"previous_cursor\":null,\"has_more\":true}}"
+                  idem-payload "|{\"version\":1,\"request_id\":\"attempt-2\",\"ok\":true,\"message\":\"1 row affected\",\"columns\":[],\"rows\":[],\"affected_rows\":1,\"upsert_action\":\"inserted\",\"idempotency\":{\"key\":\"create-task-42\",\"digest\":\"sha256:111\",\"replayed\":true,\"committed_sequence\":\"17\",\"durability\":\"durable\"}}"
+                  err-payload "|{\"version\":1,\"request_id\":\"attempt-3\",\"ok\":false,\"message\":\"duplicate key\",\"columns\":[],\"rows\":[],\"error\":{\"code\":\"E_CONSTRAINT\",\"message\":\"duplicate primary key\",\"constraint\":\"primary_key\",\"hint\":\"use upsert\"}}"
+                  auth-payload "|{\"version\":1,\"ok\":false,\"error\":{\"code\":\"E_UNAUTHORIZED\",\"message\":\"missing or invalid bearer token\"}}"
+                match (decode-response page-payload)
+                  (:err e)
+                    assert= (:code e) |unexpected
+                  (:ok resp)
+                    do
+                      assert= (:request-id resp) |task-42
+                      assert=
+                        .len $ :columns resp
+                        , 2
+                      assert=
+                        .len $ :rows resp
+                        , 1
+                      assert= (:schema resp)
+                        Some $ SchemaIdentity :revision 2 :hash |sha256:def
+                      match (:page resp)
+                        (:none) (assert= true false)
+                        (:some pg)
+                          do
+                            assert= (:snapshot-sequence pg) |42
+                            assert= (:has-more pg) true
+                            assert= (next-page-spec pg)
+                              Some $ page-after 100 |u1.next.mac
+                            assert= (previous-page-spec pg) None
+                match (decode-response idem-payload)
+                  (:err e)
+                    assert= (:code e) |unexpected
+                  (:ok resp)
+                    do
+                      assert= (:affected-rows resp) (Some 1)
+                      assert= (:upsert-action resp) (Some |inserted)
+                      assert= (:idempotency resp)
+                        Some $ IdempotencyInfo :key |create-task-42 :digest |sha256:111 :replayed true :committed-sequence |17 :durability |durable
+                assert= (decode-response err-payload)
+                  Result :err $ unid-error-full |E_CONSTRAINT "|duplicate primary key" (Some |primary_key) (Some "|use upsert")
+                assert= (decode-response auth-payload)
+                  Result :err $ unid-error |E_UNAUTHORIZED "|missing or invalid bearer token"
+                , true
+        'decode-rows-list $ %{} 'CodeEntry
+          :doc "|Decode a JSON array of wire row objects into List<Map<String, UnidValue>>."
+          :code $ quote $ defn decode-rows-list (items)
+            loop
+                xs items
+                acc $ empty-row-list
+              match (destruct-list xs)
+                (:none) (Result :ok acc)
+                (:some item tail)
+                  match item
+                    (:object row-obj)
+                      match (json-map->unid-map row-obj)
+                        (:err msg) (Result :err msg)
+                        (:ok row-map)
+                          recur tail $ .append acc row-map
+                    _ $ Result :err "|response row entry must be a JSON object"
+          :schema $ quote $ Fn (List JsonValue)
+            -> $ Result
+              List $ Map String UnidValue
+              , String
+        'decode-schema-object $ %{} 'CodeEntry
+          :doc "|Decode a schema identity JSON object ({revision, hash}) into SchemaIdentity."
+          :code $ quote $ defn decode-schema-object (obj)
+            match (require-json-number-field obj |revision)
+              (:err msg) (Result :err msg)
+              (:ok rev)
+                match (require-json-string-field obj |hash)
+                  (:err msg) (Result :err msg)
+                  (:ok hash)
+                    Result :ok $ SchemaIdentity :revision rev :hash hash
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result SchemaIdentity String
+        'empty-column-list $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty List of ColumnMeta."
+          :code $ quote $ defn empty-column-list () ([])
+          :schema $ quote $ Fn
+            -> $ List ColumnMeta
+        'empty-row-list $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty List of decoded wire rows."
+          :code $ quote $ defn empty-row-list () ([])
+          :schema $ quote $ Fn
+            -> $ List $ Map String UnidValue
+        'encode-request $ %{} 'CodeEntry
+          :doc "|Serialize a UnidRequest into a compact single-line RFC 8259 JSON payload for POST /v1/query."
+          :code $ quote $ defn encode-request (req)
+            json:stringify $ request->json req
+          :schema $ quote $ Fn UnidRequest (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |encode-mutation-page-and-introspect)
+            :code $ quote $ do
+              let
+                  row-val $ UnidValue :record $ {}
+                    |id $ UnidValue :int-str |9007199254740993
+                    |status $ UnidValue :variant |Inbox |0 $ []
+                  mut-req $ -> (query-request |todo-42 "|insert todos $row\nreturning") (with-param |row row-val) (with-idempotency-key |create-todo-42)
+                    with-schema $ SchemaIdentity :revision 2 :hash |sha256:abc
+                  mut-parsed $ json:parse $ encode-request mut-req
+                  pg-req $ with-page (query-request |todos-1 "|from todos\nsort id") (page-forward 100)
+                  pg-json $ request->json pg-req
+                  intro-req $ introspect-request |inspect-1 |types
+                  intro-json $ request->json intro-req
+                assert= mut-parsed $ Result :ok $ request->json mut-req
+                match pg-json
+                  (:object obj)
+                    do
+                      assert= (.contains-key? obj |idempotency_key) false
+                      assert= (.get obj |page)
+                        Some $ JsonValue :object $ {}
+                          |limit $ JsonValue :number 100
+                          |direction $ JsonValue :string |forward
+                  _ $ assert= true false
+                match intro-json
+                  (:object obj)
+                    do
+                      assert= (.get obj |query)
+                        Some $ JsonValue :string |
+                      assert= (.get obj |introspect)
+                        Some $ JsonValue :string |types
+                  _ $ assert= true false
+                , true
+        'introspect-request $ %{} 'CodeEntry
+          :doc "|Build a protocol v1 introspection UnidRequest for kind ('schema', 'tables', 'types', or 'storage')."
+          :code $ quote $ defn introspect-request (request-id kind)
+            UnidRequest :version 1 :request-id request-id :query | :params (empty-unid-map) :idempotency-key None :page None :schema None :introspect $ Some kind
+          :schema $ quote $ Fn String String (-> UnidRequest)
+        'next-page-spec $ %{} 'CodeEntry
+          :doc "|Build the forward continuation PageSpec from PageInfo when next-cursor is present."
+          :code $ quote $ defn next-page-spec (info)
+            match (:next-cursor info)
+              (:none) None
+              (:some cursor)
+                Some $ page-after (:limit info) cursor
+          :schema $ quote $ Fn PageInfo
+            -> $ Option PageSpec
+        'opt-json-number-field $ %{} 'CodeEntry
+          :doc "|Extract an optional JSON number property (accepting omitted key or null as Option :none)."
+          :code $ quote $ defn opt-json-number-field (obj key)
+            match (.get obj key)
+              (:none) (Result :ok None)
+              (:some raw)
+                match raw
+                  (:null) (Result :ok None)
+                  (:number n)
+                    Result :ok $ Some n
+                  _ $ Result :err $ str "|optional field '" key "|' must be a JSON number or null"
+          :schema $ quote $ Fn (Map String JsonValue) String
+            -> $ Result (Option Number) String
+        'opt-json-string-field $ %{} 'CodeEntry
+          :doc "|Extract an optional JSON string property (accepting omitted key or null as Option :none)."
+          :code $ quote $ defn opt-json-string-field (obj key)
+            match (.get obj key)
+              (:none) (Result :ok None)
+              (:some raw)
+                match raw
+                  (:null) (Result :ok None)
+                  (:string s)
+                    Result :ok $ Some s
+                  _ $ Result :err $ str "|optional field '" key "|' must be a JSON string or null"
+          :schema $ quote $ Fn (Map String JsonValue) String
+            -> $ Result (Option String) String
+        'page-after $ %{} 'CodeEntry
+          :doc "|Construct a forward continuation PageSpec resuming strictly after cursor."
+          :code $ quote $ defn page-after (limit cursor)
+            PageSpec :limit limit :direction (PageDirection :forward) :cursor $ Some cursor
+          :schema $ quote $ Fn Number String (-> PageSpec)
+        'page-before $ %{} 'CodeEntry
+          :doc "|Construct a backward continuation PageSpec resuming strictly before cursor."
+          :code $ quote $ defn page-before (limit cursor)
+            PageSpec :limit limit :direction (PageDirection :backward) :cursor $ Some cursor
+          :schema $ quote $ Fn Number String (-> PageSpec)
+        'page-direction->str $ %{} 'CodeEntry
+          :doc "|Format PageDirection into its wire JSON string ('forward' or 'backward')."
+          :code $ quote $ defn page-direction->str (dir)
+            match dir
+              (:forward) |forward
+              (:backward) |backward
+          :schema $ quote $ Fn PageDirection (-> String)
+        'page-forward $ %{} 'CodeEntry
+          :doc "|Construct a first-page forward PageSpec with the given row limit."
+          :code $ quote $ defn page-forward (limit)
+            PageSpec :limit limit :direction (PageDirection :forward) :cursor None
+          :schema $ quote $ Fn Number (-> PageSpec)
+        'page-spec->json $ %{} 'CodeEntry
+          :doc "|Encode a PageSpec into its unionid v1 JSON object representation, omitting cursor when None."
+          :code $ quote $ defn page-spec->json (spec)
+            let
+                base $ {}
+                  |limit $ JsonValue :number $ :limit spec
+                  |direction $ JsonValue :string $ page-direction->str (:direction spec)
+                full $ match (:cursor spec)
+                  (:none) base
+                  (:some c)
+                    .merge base $ {} $ |cursor (JsonValue :string c)
+              JsonValue :object full
+          :schema $ quote $ Fn PageSpec (-> JsonValue)
+        'previous-page-spec $ %{} 'CodeEntry
+          :doc "|Build the backward continuation PageSpec from PageInfo when previous-cursor is present."
+          :code $ quote $ defn previous-page-spec (info)
+            match (:previous-cursor info)
+              (:none) None
+              (:some cursor)
+                Some $ page-before (:limit info) cursor
+          :schema $ quote $ Fn PageInfo
+            -> $ Option PageSpec
+        'query-request $ %{} 'CodeEntry
+          :doc "|Build a protocol v1 query or DML UnidRequest with empty parameters."
+          :code $ quote $ defn query-request (request-id query)
+            UnidRequest :version 1 :request-id request-id :query query :params (empty-unid-map) :idempotency-key None :page None :schema None :introspect None
+          :schema $ quote $ Fn String String (-> UnidRequest)
+        'request->json $ %{} 'CodeEntry
+          :doc "|Convert a UnidRequest into its canonical unionid v1 JsonValue envelope."
+          :code $ quote $ defn request->json (req)
+            let
+                base $ {}
+                  |version $ JsonValue :number $ :version req
+                  |request_id $ JsonValue :string $ :request-id req
+                  |query $ JsonValue :string $ :query req
+                  |params $ JsonValue :object $ .map-values (:params req) unid-value->json
+                with-idem $ match (:idempotency-key req)
+                  (:none) base
+                  (:some k)
+                    .merge base $ {} $ |idempotency_key (JsonValue :string k)
+                with-pg $ match (:page req)
+                  (:none) with-idem
+                  (:some pg)
+                    .merge with-idem $ {} $ |page (page-spec->json pg)
+                with-sch $ match (:schema req)
+                  (:none) with-pg
+                  (:some sch)
+                    .merge with-pg $ {} $ |schema (schema-identity->json sch)
+                with-intro $ match (:introspect req)
+                  (:none) with-sch
+                  (:some kind)
+                    .merge with-sch $ {} $ |introspect (JsonValue :string kind)
+              JsonValue :object with-intro
+          :schema $ quote $ Fn UnidRequest (-> JsonValue)
+        'require-json-number-field $ %{} 'CodeEntry
+          :doc "|Extract a required JSON number property from a JSON object map."
+          :code $ quote $ defn require-json-number-field (obj key)
+            match (.get obj key)
+              (:none)
+                Result :err $ str "|missing required number field '" key |'
+              (:some raw)
+                match raw
+                  (:number n) (Result :ok n)
+                  _ $ Result :err $ str "|field '" key "|' must be a JSON number"
+          :schema $ quote $ Fn (Map String JsonValue) String
+            -> $ Result Number String
+        'schema-identity->json $ %{} 'CodeEntry
+          :doc "|Encode a SchemaIdentity into its unionid v1 JSON object representation."
+          :code $ quote $ defn schema-identity->json (schema)
+            JsonValue :object $ {}
+              |revision $ JsonValue :number $ :revision schema
+              |hash $ JsonValue :string $ :hash schema
+          :schema $ quote $ Fn SchemaIdentity (-> JsonValue)
+        'str->page-direction $ %{} 'CodeEntry
+          :doc "|Parse wire JSON page direction ('forward' or 'backward') into PageDirection."
+          :code $ quote $ defn str->page-direction (s)
+            match s
+              |forward $ Result :ok $ PageDirection :forward
+              |backward $ Result :ok $ PageDirection :backward
+              _ $ Result :err $ str "|invalid page direction: " s
+          :schema $ quote $ Fn String
+            -> $ Result PageDirection String
+        'unid-error $ %{} 'CodeEntry
+          :doc "|Construct a UnidError with code and message and no constraint/hint metadata."
+          :code $ quote $ defn unid-error (code message)
+            UnidError :code code :message message :constraint None :hint None
+          :schema $ quote $ Fn String String (-> UnidError)
+        'unid-error-full $ %{} 'CodeEntry
+          :doc "|Construct a UnidError with explicit optional constraint and hint fields."
+          :code $ quote $ defn unid-error-full (code message constraint hint)
+            UnidError :code code :message message :constraint constraint :hint hint
+          :schema $ quote $ Fn String String (Option String) (Option String) (-> UnidError)
+        'with-idempotency-key $ %{} 'CodeEntry
+          :doc "|Attach an idempotency_key (1..=256 UTF-8 bytes) for replay-safe mutation retries."
+          :code $ quote $ defn with-idempotency-key (req key)
+            UnidRequest :version (:version req) :request-id (:request-id req) :query (:query req) :params (:params req) :idempotency-key (Some key) :page (:page req) :schema (:schema req) :introspect $ :introspect req
+          :schema $ quote $ Fn UnidRequest String (-> UnidRequest)
+        'with-page $ %{} 'CodeEntry
+          :doc "|Attach a structured PageSpec to a read-only pipeline UnidRequest."
+          :code $ quote $ defn with-page (req page)
+            UnidRequest :version (:version req) :request-id (:request-id req) :query (:query req) :params (:params req) :idempotency-key (:idempotency-key req) :page (Some page) :schema (:schema req) :introspect $ :introspect req
+          :schema $ quote $ Fn UnidRequest PageSpec (-> UnidRequest)
+        'with-param $ %{} 'CodeEntry
+          :doc "|Return a new UnidRequest with one named typed UnidValue parameter bound."
+          :code $ quote $ defn with-param (req name val)
+            let
+                merged $ .merge (:params req)
+                  {} $ name val
+              UnidRequest :version (:version req) :request-id (:request-id req) :query (:query req) :params merged :idempotency-key (:idempotency-key req) :page (:page req) :schema (:schema req) :introspect $ :introspect req
+          :schema $ quote $ Fn UnidRequest String UnidValue (-> UnidRequest)
+        'with-params $ %{} 'CodeEntry
+          :doc "|Return a new UnidRequest merging extra-params into the existing typed parameter map."
+          :code $ quote $ defn with-params (req extra-params)
+            let
+                merged $ .merge (:params req) extra-params
+              UnidRequest :version (:version req) :request-id (:request-id req) :query (:query req) :params merged :idempotency-key (:idempotency-key req) :page (:page req) :schema (:schema req) :introspect $ :introspect req
+          :schema $ quote $ Fn UnidRequest (Map String UnidValue) (-> UnidRequest)
+        'with-schema $ %{} 'CodeEntry
+          :doc "|Attach a SchemaIdentity precondition (checked before parsing/execution; mismatch returns E_SCHEMA_CHANGED)."
+          :code $ quote $ defn with-schema (req schema)
+            UnidRequest :version (:version req) :request-id (:request-id req) :query (:query req) :params (:params req) :idempotency-key (:idempotency-key req) :page (:page req) :schema (Some schema) :introspect $ :introspect req
+          :schema $ quote $ Fn UnidRequest SchemaIdentity (-> UnidRequest)
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.protocol $ :require
+          unionid.wire :refer $ UnidValue empty-unid-map unid-value->json json-map->unid-map require-json-string-field require-json-bool-field require-json-array-field
+    'unionid.wasi $ %{} 'FileEntry
+      :defs $ {}
+        'UnidClientConfig $ %{} 'CodeEntry
+          :doc "|WASI outbound HTTP client configuration for a named unionid service upstream."
+          :code $ quote $ defstruct UnidClientConfig (:upstream String)
+            :bearer-token $ Option String
+            :timeout-ms UInt32
+            :max-response-bytes UInt32
+          :schema $ quote StructDef
+        'UpstreamErr $ %{} 'CodeEntry
+          :doc "|Closed outbound HTTP failure variant returned by calcit:http/upstream@0.1.0."
+          :code $ quote $ defenum UpstreamErr (:capability-denied) (:deadline) (:invalid-limit) (:invalid-target) (:request-too-large) (:response-too-large) (:transport String)
+          :schema $ quote EnumDef
+        'UpstreamHeader $ %{} 'CodeEntry
+          :doc "|Raw byte-preserving HTTP header record for calcit:http/upstream@0.1.0."
+          :code $ quote $ defstruct UpstreamHeader (:name String) (:value Buffer)
+          :schema $ quote StructDef
+        'UpstreamMethod $ %{} 'CodeEntry
+          :doc "|Closed HTTP method variant for calcit:http/upstream@0.1.0."
+          :code $ quote $ defenum UpstreamMethod (:get) (:post)
+          :schema $ quote EnumDef
+        'UpstreamResp $ %{} 'CodeEntry
+          :doc "|Bounded HTTP response record returned by calcit:http/upstream@0.1.0."
+          :code $ quote $ defstruct UpstreamResp (:body Buffer)
+            :headers $ List unionid.wasi/UpstreamHeader
+            :status UInt16
+          :schema $ quote StructDef
+        'build-health-headers $ %{} 'CodeEntry
+          :doc "|Construct HTTP headers for GET /v1/health including optional Bearer authorization."
+          :code $ quote $ defn build-health-headers (cfg)
+            let
+                base $ [] $ UpstreamHeader :name |Accept :value (.to-utf8-bytes |application/json)
+              match (:bearer-token cfg)
+                (:none) base
+                (:some token)
+                  .append base $ UpstreamHeader :name |Authorization :value $ .to-utf8-bytes (str "|Bearer " token)
+          :schema $ quote $ Fn UnidClientConfig
+            -> $ List UpstreamHeader
+        'build-query-headers $ %{} 'CodeEntry
+          :doc "|Construct HTTP headers for POST /v1/query including optional Bearer authorization."
+          :code $ quote $ defn build-query-headers (cfg)
+            let
+                base $ []
+                  UpstreamHeader :name |Content-Type :value $ .to-utf8-bytes |application/json
+                  UpstreamHeader :name |Accept :value $ .to-utf8-bytes |application/json
+              match (:bearer-token cfg)
+                (:none) base
+                (:some token)
+                  .append base $ UpstreamHeader :name |Authorization :value $ .to-utf8-bytes (str "|Bearer " token)
+          :schema $ quote $ Fn UnidClientConfig
+            -> $ List UpstreamHeader
+        'decode-non-2xx-error $ %{} 'CodeEntry
+          :doc "|Decode a non-2xx HTTP status and body into a structured UnidError, preserving server JSON error payloads such as 401 E_UNAUTHORIZED."
+          :code $ quote $ defn decode-non-2xx-error (status body-text)
+            let
+                parsed-err $ match (json:parse body-text)
+                  (:err _) None
+                  (:ok doc)
+                    match doc
+                      (:object obj)
+                        if (.contains-key? obj |error)
+                          Some $ decode-failed-envelope obj
+                          , None
+                      _ None
+              match parsed-err
+                (:some structured) structured
+                (:none)
+                  if (= status 401) (unid-error |E_UNAUTHORIZED "|HTTP 401 Unauthorized")
+                    if (= status 413) (unid-error |E_REQUEST_TOO_LARGE "|HTTP 413 Payload Too Large")
+                      if
+                        and (>= status 400) (< status 500)
+                        unid-error |E_HTTP_CLIENT $ str "|HTTP " (.to-string status) "| client error: " body-text
+                        if (>= status 500)
+                          unid-error |E_HTTP_SERVER $ str "|HTTP " (.to-string status) "| server error: " body-text
+                          unid-error |E_HTTP_STATUS $ str "|unexpected HTTP status " $ .to-string status
+          :schema $ quote $ Fn UInt16 String (-> UnidError)
+        'decode-upstream-health-result $ %{} 'CodeEntry
+          :doc "|Decode a raw UpstreamResp/UpstreamErr result for GET /v1/health into Result<HealthStatus, UnidError>."
+          :code $ quote $ defn decode-upstream-health-result (res)
+            match res
+              (:err up-err)
+                Result :err $ upstream-err->unid-error up-err
+              (:ok resp)
+                match
+                  .to-utf8 $ :body resp
+                  (:err utf8-msg)
+                    Result :err $ unid-error |E_PROTOCOL_UTF8 $ str "|invalid UTF-8 in HTTP health body: " utf8-msg
+                  (:ok body-text)
+                    let
+                        status $ :status resp
+                      if
+                        and (>= status 200) (< status 300)
+                        decode-health body-text
+                        Result :err $ decode-non-2xx-error status body-text
+          :schema $ quote $ Fn (Result UpstreamResp UpstreamErr)
+            -> $ Result HealthStatus UnidError
+        'decode-upstream-query-result $ %{} 'CodeEntry
+          :doc "|Decode a raw UpstreamResp/UpstreamErr result for POST /v1/query into Result<UnidResponse, UnidError>."
+          :code $ quote $ defn decode-upstream-query-result (res)
+            match res
+              (:err up-err)
+                Result :err $ upstream-err->unid-error up-err
+              (:ok resp)
+                match
+                  .to-utf8 $ :body resp
+                  (:err utf8-msg)
+                    Result :err $ unid-error |E_PROTOCOL_UTF8 $ str "|invalid UTF-8 in HTTP response body: " utf8-msg
+                  (:ok body-text)
+                    let
+                        status $ :status resp
+                      if
+                        and (>= status 200) (< status 300)
+                        decode-response body-text
+                        Result :err $ decode-non-2xx-error status body-text
+          :schema $ quote $ Fn (Result UpstreamResp UpstreamErr)
+            -> $ Result UnidResponse UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |upstream-status-and-error-mapping)
+            :code $ quote $ do
+              let
+                  empty-headers $ []
+                  s401 $ match (number->uint16 401)
+                    (:ok n) n
+                    (:err e) (raise e)
+                  s502 $ match (number->uint16 502)
+                    (:ok n) n
+                    (:err e) (raise e)
+                  s200 $ match (number->uint16 200)
+                    (:ok n) n
+                    (:err e) (raise e)
+                  unauth-resp $ UpstreamResp :body
+                    .to-utf8-bytes "|{\"version\":1,\"ok\":false,\"error\":{\"code\":\"E_UNAUTHORIZED\",\"message\":\"missing or invalid bearer token\"}}"
+                    , :headers empty-headers :status s401
+                  server-err-resp $ UpstreamResp :body (.to-utf8-bytes "|bad gateway") :headers empty-headers :status s502
+                  health-ok-resp $ UpstreamResp :body (.to-utf8-bytes "|{\"version\":1,\"ok\":true,\"read_only\":false}") :headers empty-headers :status s200
+                assert=
+                  decode-upstream-query-result $ Result :ok unauth-resp
+                  Result :err $ unid-error |E_UNAUTHORIZED "|missing or invalid bearer token"
+                match
+                  decode-upstream-query-result $ Result :ok server-err-resp
+                  (:ok _) (assert= true false)
+                  (:err e)
+                    assert= (:code e) |E_HTTP_SERVER
+                match
+                  decode-upstream-query-result $ Result :err $ UpstreamErr :deadline
+                  (:ok _) (assert= true false)
+                  (:err e)
+                    assert= (:code e) |E_TIMEOUT
+                assert=
+                  decode-upstream-health-result $ Result :ok health-ok-resp
+                  Result :ok $ HealthStatus :version 1 :ok true :read-only false
+                , true
+        'default-client-config $ %{} 'CodeEntry
+          :doc "|Default client configuration targeting named upstream 'unionid' with 5000 ms timeout and 1 MiB response limit."
+          :code $ quote $ defn default-client-config ()
+            let
+                timeout $ match (number->uint32 5000)
+                  (:ok n) n
+                  (:err e) (raise e)
+                max-bytes $ match (number->uint32 1048576)
+                  (:ok n) n
+                  (:err e) (raise e)
+              UnidClientConfig :upstream |unionid :bearer-token None :timeout-ms timeout :max-response-bytes max-bytes
+          :schema $ quote $ Fn (-> UnidClientConfig)
+        'execute $ %{} 'CodeEntry
+          :doc "|Execute a typed unionid v1 UnidRequest over WASI outbound HTTP POST /v1/query."
+          :code $ quote $ defn execute (cfg req)
+            let
+                headers $ build-query-headers cfg
+                body-bytes $ .to-utf8-bytes $ encode-request req
+                raw-res $ send-named-upstream (:upstream cfg) (UpstreamMethod :post) |/v1/query headers body-bytes (:timeout-ms cfg) (:max-response-bytes cfg)
+              decode-upstream-query-result raw-res
+          :schema $ quote $ Fn UnidClientConfig UnidRequest
+            -> $ Result UnidResponse UnidError
+        'health $ %{} 'CodeEntry
+          :doc "|Probe unionid readiness and read-only status over WASI outbound HTTP GET /v1/health."
+          :code $ quote $ defn health (cfg)
+            let
+                headers $ build-health-headers cfg
+                empty-body $ .to-utf8-bytes |
+                raw-res $ send-named-upstream (:upstream cfg) (UpstreamMethod :get) |/v1/health headers empty-body (:timeout-ms cfg) (:max-response-bytes cfg)
+              decode-upstream-health-result raw-res
+          :schema $ quote $ Fn UnidClientConfig
+            -> $ Result HealthStatus UnidError
+        'send-named-upstream $ %{} 'CodeEntry
+          :doc "|Bounded WASI outbound HTTP call routed to a named allowlisted upstream in CALCIT_HTTP_UPSTREAMS."
+          :code $ quote $ defwasm-import send-named-upstream (upstream method path headers body timeout-ms max-bytes) |calcit:http/upstream@0.1.0 |send-to
+          :schema $ quote $ Fn String UpstreamMethod String (List UpstreamHeader) Buffer UInt32 UInt32
+            -> $ Result UpstreamResp UpstreamErr
+        'upstream-err->unid-error $ %{} 'CodeEntry
+          :doc "|Translate a WASI UpstreamErr transport failure into a structured UnidError."
+          :code $ quote $ defn upstream-err->unid-error (err)
+            match err
+              (:capability-denied)
+                unid-error |E_UPSTREAM_CAPABILITY_DENIED "|upstream capability denied; check CALCIT_HTTP_UPSTREAMS allowlist"
+              (:deadline) (unid-error |E_TIMEOUT "|upstream HTTP request timed out")
+              (:invalid-limit)
+                unid-error |E_UPSTREAM_INVALID_LIMIT "|invalid upstream timeout-ms or max-response-bytes limit"
+              (:invalid-target)
+                unid-error |E_UPSTREAM_INVALID_TARGET "|invalid upstream target, path, or restricted HTTP header"
+              (:request-too-large) (unid-error |E_REQUEST_TOO_LARGE "|HTTP request body exceeds WASI upstream limit")
+              (:response-too-large)
+                unid-error |E_RESPONSE_TOO_LARGE "|HTTP response body exceeds max-response-bytes limit"
+              (:transport msg)
+                unid-error |E_TRANSPORT $ str "|upstream HTTP transport failure: " msg
+          :schema $ quote $ Fn UpstreamErr (-> UnidError)
+        'with-bearer-token $ %{} 'CodeEntry
+          :doc "|Return a new UnidClientConfig attaching an HTTP Authorization Bearer token."
+          :code $ quote $ defn with-bearer-token (cfg token)
+            UnidClientConfig :upstream (:upstream cfg) :bearer-token (Some token) :timeout-ms (:timeout-ms cfg) :max-response-bytes $ :max-response-bytes cfg
+          :schema $ quote $ Fn UnidClientConfig String (-> UnidClientConfig)
+          :tests $ [] $ %{} 'TestEntry (:name |client-config-and-headers)
+            :code $ quote $ do
+              let
+                  cfg0 $ default-client-config
+                  cfg1 $ with-bearer-token (with-upstream cfg0 |unionid-primary) |secret-token-1
+                  q-headers $ build-query-headers cfg1
+                  h-headers $ build-health-headers cfg0
+                assert= (:upstream cfg1) |unionid-primary
+                assert= (:bearer-token cfg1) (Some |secret-token-1)
+                assert= (.len q-headers) 3
+                assert= (.len h-headers) 1
+                , true
+        'with-max-response-bytes $ %{} 'CodeEntry
+          :doc "|Return a new UnidClientConfig with an explicit response payload byte cap."
+          :code $ quote $ defn with-max-response-bytes (cfg max-bytes)
+            UnidClientConfig :upstream (:upstream cfg) :bearer-token (:bearer-token cfg) :timeout-ms (:timeout-ms cfg) :max-response-bytes max-bytes
+          :schema $ quote $ Fn UnidClientConfig UInt32 (-> UnidClientConfig)
+        'with-timeout-ms $ %{} 'CodeEntry
+          :doc "|Return a new UnidClientConfig with an explicit request timeout in milliseconds."
+          :code $ quote $ defn with-timeout-ms (cfg timeout-ms)
+            UnidClientConfig :upstream (:upstream cfg) :bearer-token (:bearer-token cfg) :timeout-ms timeout-ms :max-response-bytes $ :max-response-bytes cfg
+          :schema $ quote $ Fn UnidClientConfig UInt32 (-> UnidClientConfig)
+        'with-upstream $ %{} 'CodeEntry
+          :doc "|Return a new UnidClientConfig targeting a specific named upstream in CALCIT_HTTP_UPSTREAMS."
+          :code $ quote $ defn with-upstream (cfg upstream)
+            UnidClientConfig :upstream upstream :bearer-token (:bearer-token cfg) :timeout-ms (:timeout-ms cfg) :max-response-bytes $ :max-response-bytes cfg
+          :schema $ quote $ Fn UnidClientConfig String (-> UnidClientConfig)
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.wasi $ :require
+          unionid.protocol :refer $ UnidRequest UnidResponse UnidError HealthStatus encode-request decode-response decode-health decode-failed-envelope unid-error
+    'unionid.wire $ %{} 'FileEntry
+      :defs $ {}
+        'UnidValue $ %{} 'CodeEntry
+          :doc "|Lossless recursive unionid v1 typed wire value ADT preserving 64-bit decimal i64 strings, explicit Option/null distinction, tuple/list shapes, and nominal type_id/variant_id metadata."
+          :code $ quote $ defenum UnidValue (:null) (:bool Bool) (:int-str String) (:float-str String) (:text String)
+            :option $ Option unionid.wire/UnidValue
+            :list $ List unionid.wire/UnidValue
+            :tuple $ List unionid.wire/UnidValue
+            :record $ Map String unionid.wire/UnidValue
+            :variant String String $ List unionid.wire/UnidValue
+            :named String unionid.wire/UnidValue
+          :schema $ quote EnumDef
+        'UnidVariant $ %{} 'CodeEntry
+          :doc "|Decoded variant payload returned by row-variant after peeling any server-returned :named wrapper."
+          :code $ quote $ defstruct UnidVariant (:name String) (:variant-id String)
+            :args $ List unionid.wire/UnidValue
+          :schema $ quote StructDef
+        'all-ascii-digits? $ %{} 'CodeEntry
+          :doc "|Return true when every element in chars is an ASCII decimal digit."
+          :code $ quote $ defn all-ascii-digits? (chars)
+            loop
+                xs chars
+              match (destruct-list xs)
+                (:none) true
+                (:some ch tail)
+                  match (ascii-digit->int ch)
+                    (:none) false
+                    (:some _) (recur tail)
+          :schema $ quote $ Fn (List String) (-> Bool)
+        'ascii-digit->int $ %{} 'CodeEntry
+          :doc "|Convert a single ASCII digit character ('0'..'9') into its numeric value 0..9."
+          :code $ quote $ defn ascii-digit->int (ch)
+            if
+              = (.len ch) 1
+              let
+                  code $ .get-char-code ch
+                if
+                  and (>= code 48) (<= code 57)
+                  Some $ - code 48
+                  , None
+              , None
+          :schema $ quote $ Fn String
+            -> $ Option Number
+        'empty-json-list $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty List of JsonValue."
+          :code $ quote $ defn empty-json-list () ([])
+          :schema $ quote $ Fn
+            -> $ List JsonValue
+        'empty-json-map $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty Map of String to JsonValue."
+          :code $ quote $ defn empty-json-map () ({})
+          :schema $ quote $ Fn
+            -> $ Map String JsonValue
+        'empty-unid-list $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty List of UnidValue."
+          :code $ quote $ defn empty-unid-list () ([])
+          :schema $ quote $ Fn
+            -> $ List UnidValue
+        'empty-unid-map $ %{} 'CodeEntry
+          :doc "|Return a statically typed empty Map of String to UnidValue."
+          :code $ quote $ defn empty-unid-map () ({})
+          :schema $ quote $ Fn
+            -> $ Map String UnidValue
+        'json->unid-value $ %{} 'CodeEntry
+          :doc "|Decode a unionid v1 wire JsonValue into a lossless UnidValue."
+          :code $ quote $ defn json->unid-value (raw)
+            match raw
+              (:object obj)
+                match (require-json-string-field obj |type)
+                  (:err msg) (Result :err msg)
+                  (:ok tag)
+                    match tag
+                      |null $ if
+                        = (.len obj) 1
+                        Result :ok $ UnidValue :null
+                        Result :err "|null wire value must not contain extra fields"
+                      |bool $ if
+                        = (.len obj) 2
+                        .map (require-json-bool-field obj |value) unid-bool
+                        Result :err "|bool wire value must contain only 'type' and 'value'"
+                      |int $ if
+                        = (.len obj) 2
+                        match (require-json-string-field obj |value)
+                          (:err msg) (Result :err msg)
+                          (:ok s)
+                            if (valid-i64-str? s)
+                              Result :ok $ UnidValue :int-str s
+                              Result :err $ str "|int wire value must be a base-10 i64 string: " s
+                        Result :err "|int wire value must contain only 'type' and 'value'"
+                      |float $ if
+                        = (.len obj) 2
+                        match (require-json-string-field obj |value)
+                          (:err msg) (Result :err msg)
+                          (:ok s)
+                            match (parse-finite-float s)
+                              (:err msg) (Result :err msg)
+                              (:ok _)
+                                Result :ok $ UnidValue :float-str s
+                        Result :err "|float wire value must contain only 'type' and 'value'"
+                      |text $ if
+                        = (.len obj) 2
+                        .map (require-json-string-field obj |value) unid-text
+                        Result :err "|text wire value must contain only 'type' and 'value'"
+                      |option $ if
+                        = (.len obj) 2
+                        match (.get obj |value)
+                          (:none)
+                            Result :err "|missing required field 'value' on option wire value"
+                          (:some inner-json)
+                            match inner-json
+                              (:null)
+                                Result :ok $ UnidValue :option None
+                              _ $ match (json->unid-value inner-json)
+                                (:err msg) (Result :err msg)
+                                (:ok inner-val)
+                                  Result :ok $ UnidValue :option $ Some inner-val
+                        Result :err "|option wire value must contain only 'type' and 'value'"
+                      |list $ if
+                        = (.len obj) 2
+                        match (require-json-array-field obj |items)
+                          (:err msg) (Result :err msg)
+                          (:ok items-json)
+                            .map (json-list->unid-list items-json) unid-list
+                        Result :err "|list wire value must contain only 'type' and 'items'"
+                      |tuple $ if
+                        = (.len obj) 2
+                        match (require-json-array-field obj |items)
+                          (:err msg) (Result :err msg)
+                          (:ok items-json)
+                            .map (json-list->unid-list items-json) unid-tuple
+                        Result :err "|tuple wire value must contain only 'type' and 'items'"
+                      |record $ if
+                        = (.len obj) 2
+                        match (require-json-object-field obj |fields)
+                          (:err msg) (Result :err msg)
+                          (:ok fields-json)
+                            .map (json-map->unid-map fields-json) unid-record
+                        Result :err "|record wire value must contain only 'type' and 'fields'"
+                      |variant $ if
+                        = (.len obj) 4
+                        match (require-json-string-field obj |name)
+                          (:err msg) (Result :err msg)
+                          (:ok name)
+                            match (require-json-string-field obj |variant_id)
+                              (:err msg) (Result :err msg)
+                              (:ok variant-id)
+                                if (valid-u64-str? variant-id)
+                                  match (require-json-array-field obj |args)
+                                    (:err msg) (Result :err msg)
+                                    (:ok args-json)
+                                      match (json-list->unid-list args-json)
+                                        (:err msg) (Result :err msg)
+                                        (:ok args)
+                                          Result :ok $ UnidValue :variant name variant-id args
+                                  Result :err $ str "|variant_id must be a base-10 u64 string: " variant-id
+                        Result :err "|variant wire value must contain 'type', 'name', 'variant_id', and 'args'"
+                      |named $ if
+                        = (.len obj) 3
+                        match (require-json-string-field obj |type_id)
+                          (:err msg) (Result :err msg)
+                          (:ok type-id)
+                            if (valid-u64-str? type-id)
+                              match (.get obj |value)
+                                (:none)
+                                  Result :err "|missing required field 'value' on named wire value"
+                                (:some inner-json)
+                                  match (json->unid-value inner-json)
+                                    (:err msg) (Result :err msg)
+                                    (:ok inner-val)
+                                      Result :ok $ UnidValue :named type-id inner-val
+                              Result :err $ str "|type_id must be a base-10 u64 string: " type-id
+                        Result :err "|named wire value must contain 'type', 'type_id', and 'value'"
+                      _ $ Result :err $ str "|unsupported unionid v1 wire type tag: " tag
+              _ $ Result :err "|unionid v1 wire value must be a JSON object with explicit 'type'"
+          :schema $ quote $ Fn JsonValue
+            -> $ Result UnidValue String
+          :tests $ [] $ %{} 'TestEntry (:name |composite-adt-and-validation)
+            :code $ quote $ do
+              let
+                  composite $ unid-record $ {}
+                    |null_col $ unid-null
+                    |opt_none $ unid-none
+                    |opt_some $ unid-some $ unid-text |present
+                    |flag $ unid-bool true
+                    |ratio $ unid-float-str |1.25
+                    |items $ unid-list $ [] (unid-int 1) (unid-int 2)
+                    |pair $ unid-tuple $ [] (unid-int-str |9007199254740993) (unid-text |x)
+                    |client_state $ unid-unit-variant |Inbox
+                    |catalog_state $ unid-named |9 $ unid-variant-id |Running |17
+                      [] $ unid-int 3
+                  wire-text $ json:stringify $ unid-value->json composite
+                  reparsed $ match (json:parse wire-text)
+                    (:ok j) (json->unid-value j)
+                    (:err msg) (Result :err msg)
+                  bad-overflow $ JsonValue :object $ {}
+                    |type $ JsonValue :string |int
+                    |value $ JsonValue :string |9223372036854775808
+                  bad-v2-tag $ JsonValue :object $ {}
+                    |type $ JsonValue :string |uuid
+                    |value $ JsonValue :string |00000000-0000-0000-0000-000000000000
+                  bad-null-extra $ JsonValue :object $ {}
+                    |type $ JsonValue :string |null
+                    |value $ JsonValue :null
+                assert= reparsed $ Result :ok composite
+                assert=
+                  .err? $ json->unid-value bad-overflow
+                  , true
+                assert=
+                  .err? $ json->unid-value bad-v2-tag
+                  , true
+                assert=
+                  .err? $ json->unid-value bad-null-extra
+                  , true
+                , true
+        'json-list->unid-list $ %{} 'CodeEntry
+          :doc "|Decode a JSON array of wire values into a List of UnidValue."
+          :code $ quote $ defn json-list->unid-list (items)
+            loop
+                xs items
+                acc $ empty-unid-list
+              match (destruct-list xs)
+                (:none) (Result :ok acc)
+                (:some item tail)
+                  match (json->unid-value item)
+                    (:err msg) (Result :err msg)
+                    (:ok decoded)
+                      recur tail $ .append acc decoded
+          :schema $ quote $ Fn (List JsonValue)
+            -> $ Result (List UnidValue) String
+        'json-map->unid-map $ %{} 'CodeEntry
+          :doc "|Decode a JSON object of wire values into a Map of String to UnidValue."
+          :code $ quote $ defn json-map->unid-map (fields)
+            loop
+                remaining fields
+                acc $ empty-unid-map
+              match (.destruct remaining)
+                (:none) (Result :ok acc)
+                (:some k raw rest-fields)
+                  match (json->unid-value raw)
+                    (:err msg)
+                      Result :err $ str "|in field '" k "|': " msg
+                    (:ok decoded)
+                      recur rest-fields $ .merge acc $ {} (k decoded)
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result (Map String UnidValue) String
+        'parse-finite-float $ %{} 'CodeEntry
+          :doc "|Parse a finite decimal float string, rejecting whitespace-padded, NaN, and infinite values."
+          :code $ quote $ defn parse-finite-float (s)
+            if
+              or (.empty? s) (.blank? s)
+                not $ = s $ .trim s "| "
+              Result :err $ str "|invalid float string: " s
+              match (.parse-float s)
+                (:err msg)
+                  Result :err $ str "|invalid float string: " msg
+                (:ok n)
+                  if
+                    = (- n n) 0
+                    Result :ok $ if (= n 0) 0 n
+                    Result :err $ str "|float value must be finite: " s
+          :schema $ quote $ Fn String
+            -> $ Result Number String
+        'parse-safe-int $ %{} 'CodeEntry
+          :doc "|Parse a base-10 integer string strictly within the IEEE-754 safe integer range ±9007199254740991."
+          :code $ quote $ defn parse-safe-int (s)
+            if (.empty? s) (Result :err "|empty integer string")
+              let
+                  neg? $ .starts-with? s |-
+                  digits $ if neg? (.strip-prefix s |-) s
+                if (.empty? digits)
+                  Result :err $ str "|invalid integer string: " s
+                  loop
+                      xs $ .chars digits
+                      acc 0
+                    match (destruct-list xs)
+                      (:none)
+                        Result :ok $ if
+                          or (not neg?) (= acc 0)
+                          , acc $ - 0 acc
+                      (:some ch tail)
+                        match (ascii-digit->int ch)
+                          (:none)
+                            Result :err $ str "|invalid integer string: " s
+                          (:some d)
+                            if
+                              or (> acc 900719925474099)
+                                and (= acc 900719925474099) (> d 1)
+                              Result :err $ str "|integer exceeds safe 53-bit range ±9007199254740991: " s
+                              recur tail $ + (* acc 10) d
+          :schema $ quote $ Fn String
+            -> $ Result Number String
+        'require-json-array-field $ %{} 'CodeEntry
+          :doc "|Extract a required JSON array property from a JSON object map."
+          :code $ quote $ defn require-json-array-field (obj key)
+            match (.get obj key)
+              (:none)
+                Result :err $ str "|missing required array field '" key |'
+              (:some raw)
+                match raw
+                  (:array xs) (Result :ok xs)
+                  _ $ Result :err $ str "|field '" key "|' must be a JSON array"
+          :schema $ quote $ Fn (Map String JsonValue) String
+            -> $ Result (List JsonValue) String
+        'require-json-bool-field $ %{} 'CodeEntry
+          :doc "|Extract a required JSON boolean property from a JSON object map."
+          :code $ quote $ defn require-json-bool-field (obj key)
+            match (.get obj key)
+              (:none)
+                Result :err $ str "|missing required bool field '" key |'
+              (:some raw)
+                match raw
+                  (:bool b) (Result :ok b)
+                  _ $ Result :err $ str "|field '" key "|' must be a JSON boolean"
+          :schema $ quote $ Fn (Map String JsonValue) String
+            -> $ Result Bool String
+        'require-json-object-field $ %{} 'CodeEntry
+          :doc "|Extract a required JSON object property from a JSON object map."
+          :code $ quote $ defn require-json-object-field (obj key)
+            match (.get obj key)
+              (:none)
+                Result :err $ str "|missing required object field '" key |'
+              (:some raw)
+                match raw
+                  (:object m) (Result :ok m)
+                  _ $ Result :err $ str "|field '" key "|' must be a JSON object"
+          :schema $ quote $ Fn (Map String JsonValue) String
+            -> $ Result (Map String JsonValue) String
+        'require-json-string-field $ %{} 'CodeEntry
+          :doc "|Extract a required JSON string property from a JSON object map."
+          :code $ quote $ defn require-json-string-field (obj key)
+            match (.get obj key)
+              (:none)
+                Result :err $ str "|missing required string field '" key |'
+              (:some raw)
+                match raw
+                  (:string s) (Result :ok s)
+                  _ $ Result :err $ str "|field '" key "|' must be a JSON string"
+          :schema $ quote $ Fn (Map String JsonValue) String
+            -> $ Result String String
+        'row-bool $ %{} 'CodeEntry
+          :doc "|Extract a Bool from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-bool (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:bool b) (Result :ok b)
+                  _ $ Result :err $ str "|column '" col "|' is not a bool wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result Bool String
+        'row-field $ %{} 'CodeEntry
+          :doc "|Look up a raw UnidValue column from a decoded response row."
+          :code $ quote $ defn row-field (row col)
+            match (.get row col)
+              (:some v) (Result :ok v)
+              (:none)
+                Result :err $ str "|missing row column '" col |'
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result UnidValue String
+        'row-float $ %{} 'CodeEntry
+          :doc "|Extract a finite float Number from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-float (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:float-str s) (parse-finite-float s)
+                  _ $ Result :err $ str "|column '" col "|' is not a float wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result Number String
+        'row-int-str $ %{} 'CodeEntry
+          :doc "|Extract a lossless 64-bit decimal i64 string from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-int-str (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:int-str s) (Result :ok s)
+                  _ $ Result :err $ str "|column '" col "|' is not an int wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result String String
+        'row-list $ %{} 'CodeEntry
+          :doc "|Extract a List<UnidValue> from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-list (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:list xs) (Result :ok xs)
+                  _ $ Result :err $ str "|column '" col "|' is not a list wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (List UnidValue) String
+        'row-option $ %{} 'CodeEntry
+          :doc "|Extract an Option<UnidValue> from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-option (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:option opt) (Result :ok opt)
+                  _ $ Result :err $ str "|column '" col "|' is not an option wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (Option UnidValue) String
+        'row-record $ %{} 'CodeEntry
+          :doc "|Extract a Map<String, UnidValue> record from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-record (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:record fields) (Result :ok fields)
+                  _ $ Result :err $ str "|column '" col "|' is not a record wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (Map String UnidValue) String
+        'row-safe-int $ %{} 'CodeEntry
+          :doc "|Extract an IEEE-754 safe integer (±9007199254740991) from row column col, failing on values beyond 53-bit precision."
+          :code $ quote $ defn row-safe-int (row col)
+            match (row-int-str row col)
+              (:err msg) (Result :err msg)
+              (:ok s) (parse-safe-int s)
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result Number String
+          :tests $ [] $ %{} 'TestEntry (:name |safe-53bit-boundary)
+            :code $ quote $ do
+              let
+                  row $ {}
+                    |max_safe $ unid-int-str |9007199254740991
+                    |min_safe $ unid-int-str |-9007199254740991
+                    |beyond_safe $ unid-int-str |9007199254740993
+                    |named_int $ unid-named |7 $ unid-int-str |42
+                assert= (row-safe-int row |max_safe) (Result :ok 9007199254740991)
+                assert= (row-safe-int row |min_safe) (Result :ok -9007199254740991)
+                assert= (row-safe-int row |named_int) (Result :ok 42)
+                assert=
+                  .err? $ row-safe-int row |beyond_safe
+                  , true
+                assert= (row-int-str row |beyond_safe) (Result :ok |9007199254740993)
+                , true
+        'row-text $ %{} 'CodeEntry
+          :doc "|Extract a text String from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-text (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:text s) (Result :ok s)
+                  _ $ Result :err $ str "|column '" col "|' is not a text wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result String String
+        'row-tuple $ %{} 'CodeEntry
+          :doc "|Extract tuple elements as List<UnidValue> from row column col, peeling any :named wrapper."
+          :code $ quote $ defn row-tuple (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:tuple xs) (Result :ok xs)
+                  _ $ Result :err $ str "|column '" col "|' is not a tuple wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (List UnidValue) String
+        'row-variant $ %{} 'CodeEntry
+          :doc "|Extract a UnidVariant (:name, :variant-id, :args) from row column col, automatically peeling any server-returned :named enum wrapper."
+          :code $ quote $ defn row-variant (row col)
+            match (row-field row col)
+              (:err msg) (Result :err msg)
+              (:ok v)
+                match (unwrap-named v)
+                  (:variant name vid args)
+                    Result :ok $ UnidVariant :name name :variant-id vid :args args
+                  _ $ Result :err $ str "|column '" col "|' is not a variant wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result UnidVariant String
+          :tests $ [] $ %{} 'TestEntry (:name |row-extractors-with-named-enum)
+            :code $ quote $ do
+              let
+                  row $ {}
+                    |title $ unid-text |ship-client
+                    |done $ unid-bool false
+                    |score $ unid-float-str |2.5
+                    |note $ unid-some $ unid-text |ready
+                    |tags $ unid-list $ [] (unid-text |wasi)
+                    |coords $ unid-tuple $ [] (unid-int 10) (unid-int 20)
+                    |meta $ unid-named |15 $ unid-record
+                      {} $ |owner $ unid-text |alice
+                    |status $ unid-named |9 $ unid-variant-id |Running |17
+                      [] $ unid-int 2
+                assert= (row-text row |title) (Result :ok |ship-client)
+                assert= (row-bool row |done) (Result :ok false)
+                assert= (row-float row |score) (Result :ok 2.5)
+                assert= (row-option row |note)
+                  Result :ok $ Some $ unid-text |ready
+                assert= (row-list row |tags)
+                  Result :ok $ [] $ unid-text |wasi
+                assert= (row-tuple row |coords)
+                  Result :ok $ [] (unid-int 10) (unid-int 20)
+                assert= (row-record row |meta)
+                  Result :ok $ {} $ |owner (unid-text |alice)
+                assert= (row-variant row |status)
+                  Result :ok $ UnidVariant :name |Running :variant-id |17 :args $ [] (unid-int 2)
+                assert=
+                  .err? $ row-text row |missing
+                  , true
+                assert=
+                  .err? $ row-bool row |title
+                  , true
+                , true
+        'safe-int->decimal-str $ %{} 'CodeEntry
+          :doc "|Format an IEEE-754 safe integer into an exact base-10 string without scientific notation."
+          :code $ quote $ defn safe-int->decimal-str (n)
+            if (= n 0) |0 $ if
+              and (.integer? n) (>= n -9007199254740991) (<= n 9007199254740991)
+              let
+                  neg? $ < n 0
+                  mag $ if neg? (- 0 n) n
+                  digits $ loop
+                      rem-val mag
+                      acc |
+                    if (= rem-val 0) acc $ let
+                        q $ floor $ / rem-val 10
+                        d $ - rem-val $ * q 10
+                        ch $ .slice |0123456789 d $ Some (+ d 1)
+                      recur q $ str ch acc
+                if neg? (str |- digits) digits
+              .to-string n
+          :schema $ quote $ Fn Number (-> String)
+        'strip-leading-zeros $ %{} 'CodeEntry
+          :doc "|Strip redundant leading '0' characters from a non-empty digit string, keeping a single '0' for zero."
+          :code $ quote $ defn strip-leading-zeros (digits)
+            loop
+                cur digits
+              if
+                and
+                  > (.len cur) 1
+                  .starts-with? cur |0
+                recur $ .strip-prefix cur |0
+                , cur
+          :schema $ quote $ Fn String (-> String)
+        'unid-bool $ %{} 'CodeEntry (:doc "|Construct a UnidValue :bool wire value.")
+          :code $ quote $ defn unid-bool (b) (UnidValue :bool b)
+          :schema $ quote $ Fn Bool (-> UnidValue)
+        'unid-float $ %{} 'CodeEntry
+          :doc "|Construct a UnidValue :float-str from a finite Number."
+          :code $ quote $ defn unid-float (n)
+            UnidValue :float-str $ if (= n 0) |0 $ .to-string n
+          :schema $ quote $ Fn Number (-> UnidValue)
+        'unid-float-str $ %{} 'CodeEntry
+          :doc "|Construct a lossless UnidValue :float-str directly from a decimal string."
+          :code $ quote $ defn unid-float-str (s) (UnidValue :float-str s)
+          :schema $ quote $ Fn String (-> UnidValue)
+        'unid-int $ %{} 'CodeEntry
+          :doc "|Construct a UnidValue :int-str from an IEEE-754 safe integer Number; for full 64-bit i64 values beyond ±9007199254740991, use unid-int-str."
+          :code $ quote $ defn unid-int (n)
+            UnidValue :int-str $ safe-int->decimal-str n
+          :schema $ quote $ Fn Number (-> UnidValue)
+        'unid-int-str $ %{} 'CodeEntry
+          :doc "|Construct a lossless 64-bit UnidValue :int-str directly from a base-10 decimal string."
+          :code $ quote $ defn unid-int-str (s) (UnidValue :int-str s)
+          :schema $ quote $ Fn String (-> UnidValue)
+        'unid-list $ %{} 'CodeEntry (:doc "|Construct a UnidValue :list wire value.")
+          :code $ quote $ defn unid-list (items) (UnidValue :list items)
+          :schema $ quote $ Fn (List UnidValue) (-> UnidValue)
+        'unid-named $ %{} 'CodeEntry
+          :doc "|Wrap a UnidValue in a nominal catalog :named envelope with decimal type_id."
+          :code $ quote $ defn unid-named (type-id inner) (UnidValue :named type-id inner)
+          :schema $ quote $ Fn String UnidValue (-> UnidValue)
+        'unid-none $ %{} 'CodeEntry
+          :doc "|Construct an absent UnidValue :option (None), distinct from UnidValue :null."
+          :code $ quote $ defn unid-none () (UnidValue :option None)
+          :schema $ quote $ Fn (-> UnidValue)
+        'unid-null $ %{} 'CodeEntry (:doc "|Construct a UnidValue :null wire value.")
+          :code $ quote $ defn unid-null () (UnidValue :null)
+          :schema $ quote $ Fn (-> UnidValue)
+        'unid-record $ %{} 'CodeEntry
+          :doc "|Construct a UnidValue :record wire value from named fields."
+          :code $ quote $ defn unid-record (fields) (UnidValue :record fields)
+          :schema $ quote $ Fn (Map String UnidValue) (-> UnidValue)
+        'unid-some $ %{} 'CodeEntry (:doc "|Construct a present UnidValue :option (Some v).")
+          :code $ quote $ defn unid-some (v)
+            UnidValue :option $ Some v
+          :schema $ quote $ Fn UnidValue (-> UnidValue)
+        'unid-text $ %{} 'CodeEntry (:doc "|Construct a UnidValue :text wire value.")
+          :code $ quote $ defn unid-text (s) (UnidValue :text s)
+          :schema $ quote $ Fn String (-> UnidValue)
+        'unid-tuple $ %{} 'CodeEntry (:doc "|Construct a UnidValue :tuple wire value.")
+          :code $ quote $ defn unid-tuple (items) (UnidValue :tuple items)
+          :schema $ quote $ Fn (List UnidValue) (-> UnidValue)
+        'unid-unit-variant $ %{} 'CodeEntry
+          :doc "|Construct a zero-argument ADT variant parameter with variant_id defaulted to \"0\" for server schema resolution."
+          :code $ quote $ defn unid-unit-variant (name)
+            UnidValue :variant name |0 $ empty-unid-list
+          :schema $ quote $ Fn String (-> UnidValue)
+        'unid-value->json $ %{} 'CodeEntry
+          :doc "|Encode a UnidValue into its lossless unionid v1 JsonValue representation."
+          :code $ quote $ defn unid-value->json (v)
+            match v
+              (:null)
+                JsonValue :object $ {} $ |type (JsonValue :string |null)
+              (:bool b)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |bool
+                  |value $ JsonValue :bool b
+              (:int-str s)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |int
+                  |value $ JsonValue :string s
+              (:float-str s)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |float
+                  |value $ JsonValue :string s
+              (:text s)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |text
+                  |value $ JsonValue :string s
+              (:option opt)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |option
+                  |value $ match opt
+                    (:none) (JsonValue :null)
+                    (:some inner) (unid-value->json inner)
+              (:list items)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |list
+                  |items $ JsonValue :array $ .map items unid-value->json
+              (:tuple items)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |tuple
+                  |items $ JsonValue :array $ .map items unid-value->json
+              (:record fields)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |record
+                  |fields $ JsonValue :object $ .map-values fields unid-value->json
+              (:variant name variant-id args)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |variant
+                  |name $ JsonValue :string name
+                  |variant_id $ JsonValue :string variant-id
+                  |args $ JsonValue :array $ .map args unid-value->json
+              (:named type-id inner)
+                JsonValue :object $ {}
+                  |type $ JsonValue :string |named
+                  |type_id $ JsonValue :string type-id
+                  |value $ unid-value->json inner
+          :schema $ quote $ Fn UnidValue (-> JsonValue)
+          :tests $ [] $ %{} 'TestEntry (:name |int64-precision-roundtrip)
+            :code $ quote $ do
+              let
+                  beyond-53 $ unid-int-str |9007199254740993
+                  min-i64 $ unid-int-str |-9223372036854775808
+                  max-i64 $ unid-int-str |9223372036854775807
+                  safe-neg $ unid-int -9007199254740991
+                  encoded $ json:stringify $ unid-value->json beyond-53
+                assert= (json:parse encoded)
+                  Result :ok $ JsonValue :object $ {}
+                    |type $ JsonValue :string |int
+                    |value $ JsonValue :string |9007199254740993
+                assert=
+                  json->unid-value $ unid-value->json beyond-53
+                  Result :ok beyond-53
+                assert=
+                  json->unid-value $ unid-value->json min-i64
+                  Result :ok min-i64
+                assert=
+                  json->unid-value $ unid-value->json max-i64
+                  Result :ok max-i64
+                assert=
+                  json->unid-value $ unid-value->json safe-neg
+                  Result :ok $ unid-int-str |-9007199254740991
+                , true
+        'unid-variant $ %{} 'CodeEntry
+          :doc "|Construct an ADT variant parameter with variant_id defaulted to \"0\" for server schema resolution."
+          :code $ quote $ defn unid-variant (name args) (UnidValue :variant name |0 args)
+          :schema $ quote $ Fn String (List UnidValue) (-> UnidValue)
+        'unid-variant-id $ %{} 'CodeEntry
+          :doc "|Construct a UnidValue :variant with an explicit decimal variant_id."
+          :code $ quote $ defn unid-variant-id (name variant-id args) (UnidValue :variant name variant-id args)
+          :schema $ quote $ Fn String String (List UnidValue) (-> UnidValue)
+        'unwrap-named $ %{} 'CodeEntry
+          :doc "|Peel outer :named catalog wrappers from a UnidValue."
+          :code $ quote $ defn unwrap-named (v)
+            loop
+                cur v
+              match cur
+                (:named _ inner) (recur inner)
+                _ cur
+          :schema $ quote $ Fn UnidValue (-> UnidValue)
+        'unwrap-named-deep $ %{} 'CodeEntry
+          :doc "|Recursively peel all :named catalog wrappers from a UnidValue and its nested containers."
+          :code $ quote $ defn unwrap-named-deep (v)
+            let
+                peeled $ unwrap-named v
+              match peeled
+                (:option opt)
+                  match opt
+                    (:none) (UnidValue :option None)
+                    (:some inner)
+                      UnidValue :option $ Some $ unwrap-named-deep inner
+                (:list items)
+                  UnidValue :list $ .map items unwrap-named-deep
+                (:tuple items)
+                  UnidValue :tuple $ .map items unwrap-named-deep
+                (:record fields)
+                  UnidValue :record $ .map-values fields unwrap-named-deep
+                (:variant name vid args)
+                  UnidValue :variant name vid $ .map args unwrap-named-deep
+                _ peeled
+          :schema $ quote $ Fn UnidValue (-> UnidValue)
+          :tests $ [] $ %{} 'TestEntry (:name |peel-catalog-wrappers)
+            :code $ quote $ do
+              let
+                  wrapped $ unid-named |12 $ unid-named |9
+                    unid-record $ {} $ |state
+                      unid-named |4 $ unid-unit-variant |Pending
+                  top-peeled $ unwrap-named wrapped
+                  deep-peeled $ unwrap-named-deep wrapped
+                assert= top-peeled $ unid-record $ {}
+                  |state $ unid-named |4 $ unid-unit-variant |Pending
+                assert= deep-peeled $ unid-record $ {}
+                  |state $ unid-unit-variant |Pending
+                , true
+        'valid-i64-str? $ %{} 'CodeEntry
+          :doc "|Validate that a string is a canonical base-10 signed 64-bit integer within [-9223372036854775808, 9223372036854775807]."
+          :code $ quote $ defn valid-i64-str? (s)
+            if (.empty? s) false $ let
+                neg? $ .starts-with? s |-
+                digits $ if neg? (.strip-prefix s |-) s
+              if (.empty? digits) false $ if
+                all-ascii-digits? $ .chars digits
+                let
+                    trimmed $ strip-leading-zeros digits
+                    n $ .len trimmed
+                    bound $ if neg? |9223372036854775808 |9223372036854775807
+                  if (< n 19) true $ if (> n 19) false $ <= (.compare trimmed bound) 0
+                , false
+          :schema $ quote $ Fn String (-> Bool)
+        'valid-u64-str? $ %{} 'CodeEntry
+          :doc "|Validate that a string is a base-10 unsigned 64-bit integer within [0, 18446744073709551615]."
+          :code $ quote $ defn valid-u64-str? (s)
+            if (.empty? s) false $ if
+              all-ascii-digits? $ .chars s
+              let
+                  trimmed $ strip-leading-zeros s
+                  n $ .len trimmed
+                if (< n 20) true $ if (> n 20) false $ <= (.compare trimmed |18446744073709551615) 0
+              , false
+          :schema $ quote $ Fn String (-> Bool)
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.wire

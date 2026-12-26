@@ -1,0 +1,10 @@
+.calcit/
+js-out/
+target/
+out/
+build/
+node_modules/
+.yarn/
+dist/
+*.wasm
+.DS_Store
