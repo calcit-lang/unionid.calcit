@@ -117,6 +117,53 @@
                         (:ok row)
                           assert= (row-text row |title) (Result :ok "|ship unionid 0.2.0")
                 , true
+        'execute-script $ %{} 'CodeEntry
+          :doc "|Build a multi-statement atomic script UnidRequest with bound parameters and execute it through a UnidBackend in one roundtrip."
+          :code $ quote $ defn execute-script (backend request-id statements params)
+            execute-backend backend $ with-params (script-request request-id statements) params
+          :schema $ quote $ Fn UnidBackend String (List String) (Map String UnidValue)
+            -> $ Result UnidResponse UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |atomic-multi-statement-script-execution)
+            :code $ quote $ do
+              let
+                  cols $ [] (ColumnMeta :name |id :ty |int) (ColumnMeta :name |title :ty |text)
+                  row1 $ {}
+                    |id $ unid-int-str |7
+                    |title $ unid-text "|Welcome task"
+                  stmts $ [] "|insert users {id: $uid, name: $name}" "|insert many tasks [{id: $tid, title: $title}]" "|expect affected == 1"
+                  expected-query "|insert users {id: $uid, name: $name}\ninsert many tasks [{id: $tid, title: $title}]\nexpect affected == 1"
+                  fail-stmts $ [] "|update accounts | filter id == $id | set balance = balance - $amount" "|expect affected == 1"
+                  fail-query "|update accounts | filter id == $id | set balance = balance - $amount\nexpect affected == 1"
+                  store $ -> (empty-mock-store)
+                    with-mock-rows expected-query cols $ [] row1
+                    with-mock-error fail-query $ unid-error |E_EXPECTATION "|expectation failed at statement 2"
+                  backend $ mock-backend store
+                  params $ {}
+                    |uid $ unid-int-str |7
+                    |name $ unid-text |Ada
+                    |tid $ unid-int-str |7
+                    |title $ unid-text "|Welcome task"
+                  fail-params $ {}
+                    |id $ unid-int-str |2
+                    |amount $ unid-int-str |50
+                match (execute-script backend |seed-7 stmts params)
+                  (:err err)
+                    assert= (:code err) |unexpected
+                  (:ok resp)
+                    do
+                      assert= (:request-id resp) |seed-7
+                      match (expect-single-row resp)
+                        (:err err)
+                          assert= (:code err) |unexpected
+                        (:ok row)
+                          do
+                            assert= (row-int-str row |id) (Result :ok |7)
+                            assert= (row-text row |title) (Result :ok "|Welcome task")
+                match (execute-script backend |transfer-fail fail-stmts fail-params)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |E_EXPECTATION
+                , true
         'health-backend $ %{} 'CodeEntry
           :doc "|Probe readiness status through a polymorphic UnidBackend (:wasi or :mock)."
           :code $ quote $ defn health-backend (backend)
@@ -136,7 +183,7 @@
       :ns $ %{} 'NsEntry $ :code
         quote $ ns unionid.client $ :require
           unionid.wire :refer $ UnidValue unid-int-str unid-text row-int-str row-text
-          unionid.protocol :refer $ ColumnMeta HealthStatus IdempotencyInfo PageDirection PageInfo UnidError UnidRequest UnidResponse collect-pages-with expect-single-row first-row page-forward query-request replayed-write? unid-error with-idempotency-key with-page
+          unionid.protocol :refer $ ColumnMeta HealthStatus IdempotencyInfo PageDirection PageInfo UnidError UnidRequest UnidResponse collect-pages-with expect-single-row first-row page-forward query-request replayed-write? script-request unid-error with-idempotency-key with-page with-params
           unionid.mock :refer $ UnidMockRule UnidMockStore empty-mock-store mock-execute mock-health mock-response with-mock-cursor-response with-mock-default-response with-mock-error with-mock-healthy with-mock-read-only with-mock-replayed-key with-mock-response with-mock-rows with-response-page
           unionid.wasi :refer $ UnidClientConfig default-client-config execute health
     'unionid.http-smoke $ %{} 'FileEntry
@@ -1272,6 +1319,37 @@
               |revision $ JsonValue :number $ :revision schema
               |hash $ JsonValue :string $ :hash schema
           :schema $ quote $ Fn SchemaIdentity (-> JsonValue)
+        'script-request $ %{} 'CodeEntry
+          :doc "|Build a protocol v1 multi-statement atomic script UnidRequest by joining statements with newlines."
+          :code $ quote $ defn script-request (request-id statements)
+            query-request request-id $ join-string statements "|\n"
+          :schema $ quote $ Fn String (List String) (-> UnidRequest)
+          :tests $ [] $ %{} 'TestEntry (:name |join-atomic-script-statements)
+            :code $ quote $ do
+              let
+                  empty-stmts $ assert-type ([]) (List String)
+                  single-req $ script-request |s-1 $ [] "|from accounts"
+                  multi-req $ ->
+                    script-request |s-2 $ [] "|insert users {id: $uid, name: $name}" "|insert many starter_items $items" "|expect affected == 2"
+                    with-params $ {}
+                      |uid $ UnidValue :int-str |7
+                      |name $ UnidValue :text |Ada
+                    with-idempotency-key |seed-user-7
+                  empty-req $ script-request |s-0 empty-stmts
+                assert= (:query empty-req) |
+                assert= (:query single-req) "|from accounts"
+                assert= (:query multi-req) "|insert users {id: $uid, name: $name}\ninsert many starter_items $items\nexpect affected == 2"
+                assert= (:idempotency-key multi-req) (Some |seed-user-7)
+                assert=
+                  .get (:params multi-req) |uid
+                  Some $ UnidValue :int-str |7
+                assert=
+                  .get (:params multi-req) |name
+                  Some $ UnidValue :text |Ada
+                assert=
+                  json:parse $ encode-request multi-req
+                  Result :ok $ request->json multi-req
+                , true
         'str->page-direction $ %{} 'CodeEntry
           :doc "|Parse wire JSON page direction ('forward' or 'backward') into PageDirection."
           :code $ quote $ defn str->page-direction (s)
@@ -1316,6 +1394,34 @@
                 merged $ .merge (:params req) extra-params
               UnidRequest :version (:version req) :request-id (:request-id req) :query (:query req) :params merged :idempotency-key (:idempotency-key req) :page (:page req) :schema (:schema req) :introspect $ :introspect req
           :schema $ quote $ Fn UnidRequest (Map String UnidValue) (-> UnidRequest)
+          :tests $ [] $ %{} 'TestEntry (:name |merge-multiple-and-override-params)
+            :code $ quote $ do
+              let
+                  base $ ->
+                    query-request |req-params "|update accounts | filter id == $id | set balance = $balance"
+                    with-param |id $ UnidValue :int-str |1
+                    with-param |balance $ UnidValue :int-str |10
+                    with-idempotency-key |idem-params
+                  updated $ with-params base $ {}
+                    |balance $ UnidValue :int-str |99
+                    |note $ UnidValue :text |adjusted
+                  unchanged $ with-params updated $ empty-unid-map
+                assert= (:request-id updated) |req-params
+                assert= (:idempotency-key updated) (Some |idem-params)
+                assert=
+                  .get (:params updated) |id
+                  Some $ UnidValue :int-str |1
+                assert=
+                  .get (:params updated) |balance
+                  Some $ UnidValue :int-str |99
+                assert=
+                  .get (:params updated) |note
+                  Some $ UnidValue :text |adjusted
+                assert= unchanged updated
+                assert=
+                  json:parse $ encode-request updated
+                  Result :ok $ request->json updated
+                , true
         'with-schema $ %{} 'CodeEntry
           :doc "|Attach a SchemaIdentity precondition (checked before parsing/execution; mismatch returns E_SCHEMA_CHANGED)."
           :code $ quote $ defn with-schema (req schema)
