@@ -6,7 +6,7 @@
 
 ## 模块状态与契约边界
 
-- **状态**：`experimental`（`0.2.0`）
+- **状态**：`experimental`（`0.3.0`）
 - **工具链与兼容矩阵**：
   - Calcit CLI：`>=0.80.6`（零 `@calcit/procs` 依赖，`deps.cirru` 无外部模块依赖）
   - 数据协议：`unionid` Protocol v1（`POST /v1/query`、`GET /v1/health`）
@@ -14,10 +14,10 @@
   - 验证后端：`native`、`js`、`wasm`（定义级 `:tests` 三后端一致回放）与 `calcit wasi --world http` 组件编译检查
 - **职责**：
   - `unionid.wire`：`UnidValue` 与 `JsonValue` 之间的无损 v1 编解码（64 位 `i64` 十进制字符串、有限 `f64` 字符串、显式区分 `null` 与 `Option :none`、`list`/`tuple`/`record`/`variant`/`named`）及按列类型提取器（自动剥离服务端 catalog 返回的 `:named` 包装）。
-  - `unionid.protocol`：`UnidRequest`、`UnidResponse`、`UnidError`、`PageDirection`/`PageSpec`/`PageInfo`、`SchemaIdentity`、`IdempotencyInfo`、`ColumnMeta`、`HealthStatus` 名义结构与 JSON 编解码，以及 `first-row`、`expect-single-row`（`0` 行返回 `:code |not_found`，多行返回 `:code |multiple_rows`）、`replayed-write?` 与有界分页聚合器 `collect-pages-with`（达到 `max-pages` 仍有后续页时返回 `:code |pagination_limit_exceeded`）。
+  - `unionid.protocol`：`UnidRequest`、`UnidResponse`、`UnidError`、`PageDirection`/`PageSpec`/`PageInfo`、`SchemaIdentity`、`IdempotencyInfo`、`ColumnMeta`、`HealthStatus` 名义结构与 JSON 编解码，支持 `query-request`、`script-request`（多语句按 `\n` 拼装为单事务原子脚本）、`with-param` / `with-params`（一次性批量绑定 `Map String UnidValue` 参数），以及 `first-row`、`expect-single-row`（`0` 行返回 `:code |not_found`，多行返回 `:code |multiple_rows`）、`replayed-write?` 与有界分页聚合器 `collect-pages-with`（达到 `max-pages` 仍有后续页时返回 `:code |pagination_limit_exceeded`）。
   - `unionid.mock`：纯 Static-Core 内存测试存储 `UnidMockRule`、`UnidMockStore` 与构建器（`empty-mock-store`、`with-mock-rows`、`with-mock-response`、`with-mock-error`、`with-mock-cursor-response`、`with-mock-default-response`、`with-mock-healthy`、`with-mock-read-only`、`with-mock-replayed-key`、`mock-execute`、`mock-health`），自动回显 `:request-id` 并支持幂等重放与多页游标模拟。
   - `unionid.wasi`：基于 `calcit:http/upstream@0.1.0` `send-to` 的有界同步客户端配置 `UnidClientConfig`、`execute`（`POST /v1/query`）与 `health`（`GET /v1/health`），统一收敛 Bearer 鉴权、`401`/`4xx`/`5xx` 及 `UpstreamErr`。
-  - `unionid.client`：多态传输枚举 `UnidBackend`（`(:wasi UnidClientConfig)` 与 `(:mock UnidMockStore)`）及统一调用入口 `wasi-backend`、`mock-backend`、`execute-backend`、`health-backend`、`collect-pages`，让业务层代码无需拉起外部 `unionid server` 即可在 `calcit test --backend native,js,wasm` 中执行纯函数单元测试。
+  - `unionid.client`：多态传输枚举 `UnidBackend`（`(:wasi UnidClientConfig)` 与 `(:mock UnidMockStore)`）及统一调用入口 `wasi-backend`、`mock-backend`、`execute-backend`、`execute-script`（单次往返执行多语句原子脚本与批量参数绑定）、`health-backend`、`collect-pages`，让业务层代码无需拉起外部 `unionid server` 即可在 `calcit test --backend native,js,wasm` 中执行纯函数单元测试。
 - **非职责**：
   - 查询语句保持 `unionid` 原生文本并由 `$param` 进行 AST 级类型绑定，库内不提供查询文本拼接器。
   - 连接池、裸 TCP/Socket、TLS 证书管理与 `POST /v1/stream` NDJSON 流式长连接由宿主或专门流式适配器负责。
@@ -120,7 +120,44 @@ let
     Result :ok $ [] r1 r2
 ```
 
-### 3. 在 WASI HTTP 服务中调用 `unionid.client` / `unionid.wasi`
+### 3. 批量参数绑定与多语句原子脚本（`with-params` / `script-request` / `execute-script`）
+
+使用 `with-params` 一次性合并 `Map String UnidValue` 参数，使用 `script-request` 或 `execute-script` 将多条语句按换行拼装并在单个 `POST /v1/query` 往返与单个原子写事务中提交（支持搭配 `expect affected == N` 守卫）：
+
+```cirru
+ns demo.script $ :require
+  unionid.wire :refer $ unid-int-str unid-text row-text
+  unionid.protocol :refer $ ColumnMeta expect-single-row script-request with-params with-idempotency-key
+  unionid.mock :refer $ empty-mock-store with-mock-rows
+  unionid.client :refer $ mock-backend execute-script
+
+let
+    cols $ [] (ColumnMeta :name |id :ty |int) (ColumnMeta :name |title :ty |text)
+    row1 $ {}
+      |id $ unid-int-str |7
+      |title $ unid-text "|Welcome task"
+    stmts $ [] "|insert users {id: $uid, name: $name}" "|insert many tasks [{id: $tid, title: $title}]" "|expect affected == 1"
+    expected-script "|insert users {id: $uid, name: $name}\ninsert many tasks [{id: $tid, title: $title}]\nexpect affected == 1"
+    params $ {}
+      |uid $ unid-int-str |7
+      |name $ unid-text |Ada
+      |tid $ unid-int-str |7
+      |title $ unid-text "|Welcome task"
+    req $ -> (script-request |seed-7 stmts) (with-params params) (with-idempotency-key |seed-user-7)
+    backend $ mock-backend $ with-mock-rows (empty-mock-store) expected-script cols ([] row1)
+  assert= (:query req) expected-script
+  match (execute-script backend |seed-7 stmts params)
+    (:err err)
+      assert= (:code err) |unexpected
+    (:ok resp)
+      match (expect-single-row resp)
+        (:err err)
+          assert= (:code err) |unexpected
+        (:ok row)
+          assert= (row-text row |title) (Result :ok "|Welcome task")
+```
+
+### 4. 在 WASI HTTP 服务中调用 `unionid.client` / `unionid.wasi`
 
 在 `calcit wasi --world http` 微服务中通过 `wasi-backend` 包装 `UnidClientConfig`（或直接调用 `unionid.wasi/execute` 与 `unionid.wasi/health`），并由 `CALCIT_HTTP_UPSTREAMS=unionid=http://127.0.0.1:7879` 注入受控上游地址：
 
