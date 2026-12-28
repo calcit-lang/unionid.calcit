@@ -53,6 +53,101 @@
                   (:err err)
                     assert= (:code err) |pagination_limit_exceeded
                 , true
+        'db-count-rows $ %{} 'CodeEntry
+          :doc "|Execute a valid Unionid count query ('aggregate { row_count = count }') with optional filter and bound parameters, decoding row_count safely."
+          :code $ quote $ defn db-count-rows (backend req-id table filter-expr params)
+            let
+                query-src $ count-query-source table filter-expr
+                req $ with-params (query-request req-id query-src) params
+              match (execute-backend backend req)
+                (:err err) (Result :err err)
+                (:ok resp) (decode-count-response resp)
+          :schema $ quote $ Fn UnidBackend String String (Option String) (Map String UnidValue)
+            -> $ Result Number UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |count-rows-with-and-without-filter)
+            :code $ quote $ do
+              let
+                  cols $ [] $ ColumnMeta :name |row_count :ty |int
+                  q-all "|from tasks\naggregate { row_count = count }"
+                  q-filtered "|from tasks\nfilter status == $status\naggregate { row_count = count }"
+                  q-empty "|from archived\naggregate { row_count = count }"
+                  store $ -> (empty-mock-store)
+                    with-mock-rows q-all cols $ [] $ {}
+                      |row_count $ unid-int-str |17
+                    with-mock-rows q-filtered cols $ [] $ {}
+                      |row_count $ unid-int-str |5
+                    with-mock-rows q-empty cols $ empty-row-list
+                  backend $ mock-backend store
+                  params $ {} $ |status (unid-text |open)
+                assert=
+                  db-count-rows backend |cnt-all |tasks None $ empty-unid-map
+                  Result :ok 17
+                assert=
+                  db-count-rows backend |cnt-open |tasks (Some "|status == $status") params
+                  Result :ok 5
+                assert=
+                  db-count-rows backend |cnt-empty |archived None $ empty-unid-map
+                  Result :ok 0
+                , true
+        'db-list-page $ %{} 'CodeEntry
+          :doc "|Execute a bounded page query against a UnidBackend, always appending 'take <start>..=<end>' to prevent unbounded table scans."
+          :code $ quote $ defn db-list-page (backend req-id table filter-expr sort-expr page limit params)
+            let
+                query-src $ list-page-query-source table filter-expr sort-expr page limit
+                req $ with-params (query-request req-id query-src) params
+              execute-backend backend req
+          :schema $ quote $ Fn UnidBackend String String (Option String) (Option String) Number Number (Map String UnidValue)
+            -> $ Result UnidResponse UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |bounded-page-queries)
+            :code $ quote $ do
+              let
+                  cols $ [] (ColumnMeta :name |id :ty |int) (ColumnMeta :name |title :ty |text)
+                  row0 $ {}
+                    |id $ unid-int-str |1
+                    |title $ unid-text "|Page 0 item"
+                  row1 $ {}
+                    |id $ unid-int-str |51
+                    |title $ unid-text "|Page 1 item"
+                  q-p0 "|from tasks\nfilter status == $status\nsort {-id}\ntake 1..=50"
+                  q-p1 "|from tasks\nfilter status == $status\nsort {-id}\ntake 51..=100"
+                  q-clamped "|from tasks\ntake 1..=1"
+                  store $ -> (empty-mock-store)
+                    with-mock-rows q-p0 cols $ [] row0
+                    with-mock-rows q-p1 cols $ [] row1
+                    with-mock-rows q-clamped cols $ [] row0
+                  backend $ mock-backend store
+                  params $ {} $ |status (unid-text |open)
+                match
+                  db-list-page backend |list-p0 |tasks (Some "|status == $status") (Some |{-id}) 0 50 params
+                  (:err err)
+                    assert= (:code err) |unexpected
+                  (:ok resp)
+                    do
+                      assert= (:request-id resp) |list-p0
+                      match (expect-single-row resp)
+                        (:err err)
+                          assert= (:code err) |unexpected
+                        (:ok row)
+                          assert= (row-text row |title) (Result :ok "|Page 0 item")
+                match
+                  db-list-page backend |list-p1 |tasks (Some "|status == $status") (Some |{-id}) 1 50 params
+                  (:err err)
+                    assert= (:code err) |unexpected
+                  (:ok resp)
+                    match (expect-single-row resp)
+                      (:err err)
+                        assert= (:code err) |unexpected
+                      (:ok row)
+                        assert= (row-text row |title) (Result :ok "|Page 1 item")
+                match
+                  db-list-page backend |list-clamped |tasks None None -1 0 $ empty-unid-map
+                  (:err err)
+                    assert= (:code err) |unexpected
+                  (:ok resp)
+                    assert=
+                      .len $ :rows resp
+                      , 1
+                , true
         'dispatch-wasi-execute $ %{} 'CodeEntry
           :doc "|Target-aware WASI execute dispatch keeping defwasm-import out of non-WASI JavaScript test bundles."
           :code $ quote $ defmacro dispatch-wasi-execute (cfg-expr req-expr)
@@ -176,14 +271,68 @@
           :doc "|Wrap a UnidMockStore into a pure in-memory UnidBackend for multi-backend unit tests."
           :code $ quote $ defn mock-backend (store) (UnidBackend :mock store)
           :schema $ quote $ Fn UnidMockStore (-> UnidBackend)
+        'next-id-from-table $ %{} 'CodeEntry
+          :doc "|Execute 'from <table>\\naggregate { max_id = max id }' against a UnidBackend and return max_id + 1 (or 1 when the table is empty)."
+          :code $ quote $ defn next-id-from-table (backend req-id table)
+            let
+                query-src $ str "|from " table "|\naggregate { max_id = max id }"
+              match
+                execute-backend backend $ query-request req-id query-src
+                (:err err) (Result :err err)
+                (:ok resp)
+                  match (first-row resp)
+                    (:none) (Result :ok 1)
+                    (:some row)
+                      match (.get row |max_id)
+                        (:none)
+                          Result :err $ unid-error |invalid_response "|missing row column 'max_id'"
+                        (:some _)
+                          match (row-opt-int row |max_id)
+                            (:ok opt)
+                              match opt
+                                (:none) (Result :ok 1)
+                                (:some max-id)
+                                  Result :ok $ + max-id 1
+                            (:err msg)
+                              Result :err $ unid-error |invalid_response msg
+          :schema $ quote $ Fn UnidBackend String String
+            -> $ Result Number UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |next-id-empty-and-nonempty)
+            :code $ quote $ do
+              let
+                  cols $ [] $ ColumnMeta :name |max_id :ty |int
+                  expected-tasks "|from tasks\naggregate { max_id = max id }"
+                  expected-empty "|from empty_tbl\naggregate { max_id = max id }"
+                  expected-null "|from null_tbl\naggregate { max_id = max id }"
+                  expected-none "|from none_tbl\naggregate { max_id = max id }"
+                  expected-err "|from broken_tbl\naggregate { max_id = max id }"
+                  store $ -> (empty-mock-store)
+                    with-mock-rows expected-tasks cols $ [] $ {}
+                      |max_id $ unid-int-str |41
+                    with-mock-rows expected-empty cols $ empty-row-list
+                    with-mock-rows expected-null cols $ [] $ {}
+                      |max_id $ unid-null
+                    with-mock-rows expected-none cols $ [] $ {}
+                      |max_id $ unid-none
+                    with-mock-error expected-err $ unid-error |E_QUERY "|table not found"
+                  backend $ mock-backend store
+                assert= (next-id-from-table backend |req-1 |tasks) (Result :ok 42)
+                assert= (next-id-from-table backend |req-2 |empty_tbl) (Result :ok 1)
+                assert= (next-id-from-table backend |req-3 |null_tbl) (Result :ok 1)
+                assert= (next-id-from-table backend |req-4 |none_tbl) (Result :ok 1)
+                match (next-id-from-table backend |req-5 |broken_tbl)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |E_QUERY
+                , true
         'wasi-backend $ %{} 'CodeEntry
           :doc "|Wrap a UnidClientConfig into a production WASI UnidBackend."
           :code $ quote $ defn wasi-backend (cfg) (UnidBackend :wasi cfg)
           :schema $ quote $ Fn UnidClientConfig (-> UnidBackend)
       :ns $ %{} 'NsEntry $ :code
         quote $ ns unionid.client $ :require
-          unionid.wire :refer $ UnidValue unid-int-str unid-text row-int-str row-text
-          unionid.protocol :refer $ ColumnMeta HealthStatus IdempotencyInfo PageDirection PageInfo UnidError UnidRequest UnidResponse collect-pages-with expect-single-row first-row page-forward query-request replayed-write? script-request unid-error with-idempotency-key with-page with-params
+          unionid.wire :refer $ UnidValue empty-unid-map row-int-str row-opt-int row-text unid-int-str unid-none unid-null unid-text
+          unionid.protocol :refer $ ColumnMeta HealthStatus IdempotencyInfo PageDirection PageInfo UnidError UnidRequest UnidResponse collect-pages-with count-query-source decode-count-response empty-row-list expect-single-row first-row list-page-query-source page-forward query-request replayed-write? script-request take-page-clause unid-error with-idempotency-key with-page with-params
           unionid.mock :refer $ UnidMockRule UnidMockStore empty-mock-store mock-execute mock-health mock-response with-mock-cursor-response with-mock-default-response with-mock-error with-mock-healthy with-mock-read-only with-mock-replayed-key with-mock-response with-mock-rows with-response-page
           unionid.wasi :refer $ UnidClientConfig default-client-config execute health
     'unionid.http-smoke $ %{} 'FileEntry
@@ -718,6 +867,38 @@
                   (:err err)
                     assert= (:code err) |E_PROTOCOL_PAGINATION
                 , true
+        'count-query-source $ %{} 'CodeEntry
+          :doc "|Build a valid Unionid row-count query using 'aggregate { row_count = count }' (no argument after count) with an optional filter expression."
+          :code $ quote $ defn count-query-source (table filter-expr)
+            let
+                base $ str "|from " table
+                agg "|aggregate { row_count = count }"
+              match filter-expr
+                (:none) (str base "|\n" agg)
+                (:some raw)
+                  let
+                      trimmed $ .trim raw
+                    if (.empty? trimmed) (str base "|\n" agg)
+                      let
+                          clause $ if (.starts-with? trimmed "|filter ") trimmed $ str "|filter " trimmed
+                        str base "|\n" clause "|\n" agg
+          :schema $ quote $ Fn String (Option String) (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |valid-unionid-count-syntax)
+            :code $ quote $ do
+              assert= (count-query-source |tasks None) "|from tasks\naggregate { row_count = count }"
+              assert=
+                count-query-source |tasks $ Some "|   "
+                , "|from tasks\naggregate { row_count = count }"
+              assert=
+                count-query-source |tasks $ Some "|status == $status"
+                , "|from tasks\nfilter status == $status\naggregate { row_count = count }"
+              assert=
+                count-query-source |tasks $ Some "|filter owner == $uid"
+                , "|from tasks\nfilter owner == $uid\naggregate { row_count = count }"
+              assert=
+                .includes? (count-query-source |tasks None) "|count id"
+                , false
+              , true
         'decode-column-meta $ %{} 'CodeEntry
           :doc "|Decode one column metadata object ({name, ty}) into ColumnMeta."
           :code $ quote $ defn decode-column-meta (raw)
@@ -748,6 +929,57 @@
                       recur tail $ .append acc col
           :schema $ quote $ Fn (List JsonValue)
             -> $ Result (List ColumnMeta) String
+        'decode-count-response $ %{} 'CodeEntry
+          :doc "|Decode the 'row_count' integer from a Unionid count query response, defaulting to 0 on empty rows or null count."
+          :code $ quote $ defn decode-count-response (resp)
+            match (first-row resp)
+              (:none) (Result :ok 0)
+              (:some row)
+                match (.get row |row_count)
+                  (:none)
+                    Result :err $ unid-error |invalid_response "|missing row column 'row_count'"
+                  (:some _)
+                    match (row-opt-int row |row_count)
+                      (:ok opt)
+                        match opt
+                          (:none) (Result :ok 0)
+                          (:some n) (Result :ok n)
+                      (:err msg)
+                        Result :err $ unid-error |invalid_response msg
+          :schema $ quote $ Fn UnidResponse
+            -> $ Result Number UnidError
+          :tests $ [] $ %{} 'TestEntry (:name |count-response-decoding)
+            :code $ quote $ do
+              let
+                  empty-resp $ UnidResponse :version 1 :request-id |cnt-1 :message |ok :columns (empty-column-list) :rows (empty-row-list) :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                  ok-resp $ UnidResponse :version 1 :request-id |cnt-1 :message |ok :columns (empty-column-list) :rows
+                    [] $ {} $ |row_count (unid-int-str |42)
+                    , :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                  null-resp $ UnidResponse :version 1 :request-id |cnt-1 :message |ok :columns (empty-column-list) :rows
+                    [] $ {} $ |row_count (unid-null)
+                    , :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                  none-resp $ UnidResponse :version 1 :request-id |cnt-1 :message |ok :columns (empty-column-list) :rows
+                    [] $ {} $ |row_count (unid-none)
+                    , :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                  bad-type-resp $ UnidResponse :version 1 :request-id |cnt-1 :message |ok :columns (empty-column-list) :rows
+                    [] $ {} $ |row_count (unid-text |oops)
+                    , :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                  missing-col-resp $ UnidResponse :version 1 :request-id |cnt-1 :message |ok :columns (empty-column-list) :rows
+                    [] $ {} $ |other (unid-int-str |1)
+                    , :affected-rows None :upsert-action None :page None :idempotency None :schema None
+                assert= (decode-count-response empty-resp) (Result :ok 0)
+                assert= (decode-count-response ok-resp) (Result :ok 42)
+                assert= (decode-count-response null-resp) (Result :ok 0)
+                assert= (decode-count-response none-resp) (Result :ok 0)
+                match (decode-count-response bad-type-resp)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |invalid_response
+                match (decode-count-response missing-col-resp)
+                  (:ok _) (assert= true false)
+                  (:err err)
+                    assert= (:code err) |invalid_response
+                , true
         'decode-error-object $ %{} 'CodeEntry
           :doc "|Decode a unionid error JSON object ({code, message, constraint?, hint?}) into UnidError."
           :code $ quote $ defn decode-error-object (obj)
@@ -1168,6 +1400,39 @@
           :code $ quote $ defn introspect-request (request-id kind)
             UnidRequest :version 1 :request-id request-id :query | :params (empty-unid-map) :idempotency-key None :page None :schema None :introspect $ Some kind
           :schema $ quote $ Fn String String (-> UnidRequest)
+        'list-page-query-source $ %{} 'CodeEntry
+          :doc "|Build a bounded Unionid page query with optional filter and sort clauses, always appending a 1-based inclusive 'take <start>..=<end>' clause."
+          :code $ quote $ defn list-page-query-source (table filter-expr sort-expr page limit)
+            let
+                p0 $ [] $ str "|from " table
+                p1 $ match filter-expr
+                  (:none) p0
+                  (:some raw)
+                    let
+                        trimmed $ .trim raw
+                      if (.empty? trimmed) p0 $ .append p0 $ if (.starts-with? trimmed "|filter ") trimmed (str "|filter " trimmed)
+                p2 $ match sort-expr
+                  (:none) p1
+                  (:some raw)
+                    let
+                        trimmed $ .trim raw
+                      if (.empty? trimmed) p1 $ .append p1 $ if (.starts-with? trimmed "|sort ") trimmed (str "|sort " trimmed)
+                p3 $ .append p2 $ take-page-clause page limit
+              join-string p3 "|\n"
+          :schema $ quote $ Fn String (Option String) (Option String) Number Number (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |bounded-page-query-syntax)
+            :code $ quote $ do
+              assert= (list-page-query-source |tasks None None 0 50) "|from tasks\ntake 1..=50"
+              assert=
+                list-page-query-source |tasks (Some "|status == $status") (Some |{-created_at}) 1 25
+                , "|from tasks\nfilter status == $status\nsort {-created_at}\ntake 26..=50"
+              assert=
+                list-page-query-source |tasks (Some "|filter owner == $uid") (Some "|sort id") 0 10
+                , "|from tasks\nfilter owner == $uid\nsort id\ntake 1..=10"
+              assert=
+                list-page-query-source |tasks (Some "|  ") (Some |) -2 0
+                , "|from tasks\ntake 1..=1"
+              , true
         'next-page-spec $ %{} 'CodeEntry
           :doc "|Build the forward continuation PageSpec from PageInfo when next-cursor is present."
           :code $ quote $ defn next-page-spec (info)
@@ -1359,6 +1624,25 @@
               _ $ Result :err $ str "|invalid page direction: " s
           :schema $ quote $ Fn String
             -> $ Result PageDirection String
+        'take-page-clause $ %{} 'CodeEntry
+          :doc "|Build a 1-based inclusive Unionid range clause 'take <start>..=<end>' from 0-based page and limit (clamping page >= 0 and limit >= 1)."
+          :code $ quote $ defn take-page-clause (page limit)
+            let
+                safe-page $ if (< page 0) 0 $ floor page
+                safe-limit $ if (< limit 1) 1 $ floor limit
+                start $ + (* safe-page safe-limit) 1
+                end $ + start $ - safe-limit 1
+              str "|take " (safe-int->decimal-str start) |..= $ safe-int->decimal-str end
+          :schema $ quote $ Fn Number Number (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |page-range-clamping)
+            :code $ quote $ do
+              assert= (take-page-clause 0 50) "|take 1..=50"
+              assert= (take-page-clause 1 50) "|take 51..=100"
+              assert= (take-page-clause 2 20) "|take 41..=60"
+              assert= (take-page-clause -3 10) "|take 1..=10"
+              assert= (take-page-clause 1 0) "|take 2..=2"
+              assert= (take-page-clause -1 -5) "|take 1..=1"
+              , true
         'unid-error $ %{} 'CodeEntry
           :doc "|Construct a UnidError with code and message and no constraint/hint metadata."
           :code $ quote $ defn unid-error (code message)
@@ -1429,7 +1713,7 @@
           :schema $ quote $ Fn UnidRequest SchemaIdentity (-> UnidRequest)
       :ns $ %{} 'NsEntry $ :code
         quote $ ns unionid.protocol $ :require
-          unionid.wire :refer $ UnidValue empty-unid-map unid-value->json json-map->unid-map require-json-string-field require-json-bool-field require-json-array-field
+          unionid.wire :refer $ UnidValue empty-unid-map unid-value->json json-map->unid-map require-json-string-field require-json-bool-field require-json-array-field safe-int->decimal-str row-opt-int unid-int-str unid-null unid-none unid-text
     'unionid.wasi $ %{} 'FileEntry
       :defs $ {}
         'UnidClientConfig $ %{} 'CodeEntry
@@ -2062,6 +2346,130 @@
                   _ $ Result :err $ str "|column '" col "|' is not a list wire value"
           :schema $ quote $ Fn (Map String UnidValue) String
             -> $ Result (List UnidValue) String
+        'row-opt-bool $ %{} 'CodeEntry
+          :doc "|Extract an optional Bool from row column col, returning Result :ok None for missing, null, or Option None values."
+          :code $ quote $ defn row-opt-bool (row col)
+            match (.get row col)
+              (:none) (Result :ok None)
+              (:some v)
+                match (unwrap-opt-value v)
+                  (:none) (Result :ok None)
+                  (:some u)
+                    match u
+                      (:bool b)
+                        Result :ok $ Some b
+                      _ $ Result :err $ str "|column '" col "|' is not an optional bool wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (Option Bool) String
+          :tests $ [] $ %{} 'TestEntry (:name |optional-bool-decoding)
+            :code $ quote $ do
+              let
+                  row $ {}
+                    |null_col $ unid-null
+                    |none_col $ unid-none
+                    |some_col $ unid-some $ unid-bool true
+                    |direct_col $ unid-bool false
+                    |named_col $ unid-named |11 $ unid-some
+                      unid-named |12 $ unid-bool true
+                    |wrong_col $ unid-text |true
+                assert= (row-opt-bool row |missing_col) (Result :ok None)
+                assert= (row-opt-bool row |null_col) (Result :ok None)
+                assert= (row-opt-bool row |none_col) (Result :ok None)
+                assert= (row-opt-bool row |some_col)
+                  Result :ok $ Some true
+                assert= (row-opt-bool row |direct_col)
+                  Result :ok $ Some false
+                assert= (row-opt-bool row |named_col)
+                  Result :ok $ Some true
+                assert=
+                  .err? $ row-opt-bool row |wrong_col
+                  , true
+                , true
+        'row-opt-int $ %{} 'CodeEntry
+          :doc "|Extract an optional IEEE-754 safe integer from row column col, returning Result :ok None for missing, null, or Option None values."
+          :code $ quote $ defn row-opt-int (row col)
+            match (.get row col)
+              (:none) (Result :ok None)
+              (:some v)
+                match (unwrap-opt-value v)
+                  (:none) (Result :ok None)
+                  (:some u)
+                    match u
+                      (:int-str s)
+                        match (parse-safe-int s)
+                          (:ok n)
+                            Result :ok $ Some n
+                          (:err msg) (Result :err msg)
+                      _ $ Result :err $ str "|column '" col "|' is not an optional int wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (Option Number) String
+          :tests $ [] $ %{} 'TestEntry (:name |optional-int-decoding)
+            :code $ quote $ do
+              let
+                  row $ {}
+                    |null_col $ unid-null
+                    |none_col $ unid-none
+                    |some_col $ unid-some $ unid-int-str |42
+                    |direct_col $ unid-int-str |-7
+                    |named_col $ unid-named |11 $ unid-some
+                      unid-named |12 $ unid-int-str |99
+                    |wrong_col $ unid-text |oops
+                    |big_col $ unid-some $ unid-int-str |9007199254740993
+                assert= (row-opt-int row |missing_col) (Result :ok None)
+                assert= (row-opt-int row |null_col) (Result :ok None)
+                assert= (row-opt-int row |none_col) (Result :ok None)
+                assert= (row-opt-int row |some_col)
+                  Result :ok $ Some 42
+                assert= (row-opt-int row |direct_col)
+                  Result :ok $ Some -7
+                assert= (row-opt-int row |named_col)
+                  Result :ok $ Some 99
+                assert=
+                  .err? $ row-opt-int row |wrong_col
+                  , true
+                assert=
+                  .err? $ row-opt-int row |big_col
+                  , true
+                , true
+        'row-opt-str $ %{} 'CodeEntry
+          :doc "|Extract an optional text String from row column col, returning Result :ok None for missing, null, or Option None values."
+          :code $ quote $ defn row-opt-str (row col)
+            match (.get row col)
+              (:none) (Result :ok None)
+              (:some v)
+                match (unwrap-opt-value v)
+                  (:none) (Result :ok None)
+                  (:some u)
+                    match u
+                      (:text s)
+                        Result :ok $ Some s
+                      _ $ Result :err $ str "|column '" col "|' is not an optional text wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (Option String) String
+          :tests $ [] $ %{} 'TestEntry (:name |optional-str-decoding)
+            :code $ quote $ do
+              let
+                  row $ {}
+                    |null_col $ unid-null
+                    |none_col $ unid-none
+                    |some_col $ unid-some $ unid-text |hello
+                    |direct_col $ unid-text |world
+                    |named_col $ unid-named |11 $ unid-some
+                      unid-named |12 $ unid-text |wrapped
+                    |wrong_col $ unid-int-str |123
+                assert= (row-opt-str row |missing_col) (Result :ok None)
+                assert= (row-opt-str row |null_col) (Result :ok None)
+                assert= (row-opt-str row |none_col) (Result :ok None)
+                assert= (row-opt-str row |some_col)
+                  Result :ok $ Some |hello
+                assert= (row-opt-str row |direct_col)
+                  Result :ok $ Some |world
+                assert= (row-opt-str row |named_col)
+                  Result :ok $ Some |wrapped
+                assert=
+                  .err? $ row-opt-str row |wrong_col
+                  , true
+                , true
         'row-option $ %{} 'CodeEntry
           :doc "|Extract an Option<UnidValue> from row column col, peeling any :named wrapper."
           :code $ quote $ defn row-option (row col)
@@ -2389,6 +2797,25 @@
                 assert= deep-peeled $ unid-record $ {}
                   |state $ unid-unit-variant |Pending
                 , true
+        'unwrap-opt-value $ %{} 'CodeEntry
+          :doc "|Unwrap :named and :option/:null layers from a UnidValue, returning None for null or Option None and Some inner otherwise."
+          :code $ quote $ defn unwrap-opt-value (v)
+            let
+                cur $ unwrap-named v
+              match cur
+                (:null) None
+                (:option opt)
+                  match opt
+                    (:none) None
+                    (:some inner)
+                      let
+                          unwrapped $ unwrap-named inner
+                        match unwrapped
+                          (:null) None
+                          _ $ Some unwrapped
+                _ $ Some cur
+          :schema $ quote $ Fn UnidValue
+            -> $ Option UnidValue
         'valid-i64-str? $ %{} 'CodeEntry
           :doc "|Validate that a string is a canonical base-10 signed 64-bit integer within [-9223372036854775808, 9223372036854775807]."
           :code $ quote $ defn valid-i64-str? (s)
