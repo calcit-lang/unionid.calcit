@@ -335,6 +335,1327 @@
           unionid.protocol :refer $ ColumnMeta HealthStatus IdempotencyInfo PageDirection PageInfo UnidError UnidRequest UnidResponse collect-pages-with count-query-source decode-count-response empty-row-list expect-single-row first-row list-page-query-source page-forward query-request replayed-write? script-request take-page-clause unid-error with-idempotency-key with-page with-params
           unionid.mock :refer $ UnidMockRule UnidMockStore empty-mock-store mock-execute mock-health mock-response with-mock-cursor-response with-mock-default-response with-mock-error with-mock-healthy with-mock-read-only with-mock-replayed-key with-mock-response with-mock-rows with-response-page
           unionid.wasi :refer $ UnidClientConfig default-client-config execute health
+    'unionid.codegen $ %{} 'FileEntry
+      :defs $ {}
+        'FieldScalar $ %{} 'CodeEntry
+          :doc "|Supported declarative .unid scalar column types for Static-Core Calcit record and row-codec generation."
+          :code $ quote $ defenum FieldScalar (:int) (:float) (:bool) (:text) (:bytes)
+          :schema $ quote EnumDef
+        'FieldSpec $ %{} 'CodeEntry
+          :doc "|Typed column-to-struct field specification preserving both the snake_case database column key and the kebab-case Calcit struct field."
+          :code $ quote $ defstruct FieldSpec (:column-name String) (:field-name String) (:scalar FieldScalar) (:optional? Bool)
+          :schema $ quote StructDef
+        'GeneratedDef $ %{} 'CodeEntry
+          :doc "|Single generated Calcit definition artifact (:kind is defstruct, decode-row, or encode-row) ready for calcit edit def."
+          :code $ quote $ defstruct GeneratedDef (:def-name String) (:kind String) (:cirru String)
+          :schema $ quote StructDef
+        'ParsedFieldType $ %{} 'CodeEntry
+          :doc "|Parsed .unid scalar type and single-layer Option<T> flag."
+          :code $ quote $ defstruct ParsedFieldType (:scalar FieldScalar) (:optional? Bool)
+          :schema $ quote StructDef
+        'QueryContract $ %{} 'CodeEntry
+          :doc "|Static query contract decoded from unionid query describe JSON output for offline and unit-test schema/codec alignment verification."
+          :code $ quote $ defstruct QueryContract (:operation String) (:cardinality String) (:query-digest String) (:canonical-source String) (:affected-rows? Bool)
+            :parameters $ List QueryParamSpec
+            :fields $ List QueryFieldSpec
+          :schema $ quote StructDef
+        'QueryFieldSpec $ %{} 'CodeEntry
+          :doc "|Ordered result column entry from a unionid query describe contract."
+          :code $ quote $ defstruct QueryFieldSpec (:column-name String) (:scalar FieldScalar) (:optional? Bool)
+          :schema $ quote StructDef
+        'QueryParamSpec $ %{} 'CodeEntry
+          :doc "|Scalar parameter entry from a unionid query describe contract."
+          :code $ quote $ defstruct QueryParamSpec (:name String) (:scalar FieldScalar) (:optional? Bool)
+          :schema $ quote StructDef
+        'RecordSpec $ %{} 'CodeEntry
+          :doc "|Nominal record code-generation specification holding the PascalCase struct name, kebab-case codec prefix, and ordered FieldSpec list."
+          :code $ quote $ defstruct RecordSpec (:struct-name String) (:record-prefix String)
+            :fields $ List FieldSpec
+          :schema $ quote StructDef
+        'StrPair $ %{} 'CodeEntry
+          :doc "|Nominal pair of strings used by deterministic .unid scanners."
+          :code $ quote $ defstruct StrPair (:left String) (:right String)
+          :schema $ quote StructDef
+        'ascii-char-lower $ %{} 'CodeEntry
+          :doc "|Convert a single ASCII uppercase character A-Z to a-z, leaving all other characters unchanged."
+          :code $ quote $ defn ascii-char-lower (ch)
+            if (ascii-upper? ch)
+              char-from-code $ + (.get-char-code ch) 32
+              , ch
+          :schema $ quote $ Fn String (-> String)
+        'ascii-digit? $ %{} 'CodeEntry
+          :doc "|Return true when ch is a single ASCII digit 0-9."
+          :code $ quote $ defn ascii-digit? (ch)
+            if
+              = (.len ch) 1
+              let
+                  code $ .get-char-code ch
+                and (>= code 48) (<= code 57)
+              , false
+          :schema $ quote $ Fn String (-> Bool)
+        'ascii-ident-char? $ %{} 'CodeEntry
+          :doc "|Return true when ch is an ASCII identifier character [A-Za-z0-9_]."
+          :code $ quote $ defn ascii-ident-char? (ch)
+            or (ascii-upper? ch) (ascii-lower? ch) (ascii-digit? ch) (= ch |_)
+          :schema $ quote $ Fn String (-> Bool)
+        'ascii-lower? $ %{} 'CodeEntry
+          :doc "|Return true when ch is a single ASCII lowercase letter a-z."
+          :code $ quote $ defn ascii-lower? (ch)
+            if
+              = (.len ch) 1
+              let
+                  code $ .get-char-code ch
+                and (>= code 97) (<= code 122)
+              , false
+          :schema $ quote $ Fn String (-> Bool)
+        'ascii-upper? $ %{} 'CodeEntry
+          :doc "|Return true when ch is a single ASCII uppercase letter A-Z."
+          :code $ quote $ defn ascii-upper? (ch)
+            if
+              = (.len ch) 1
+              let
+                  code $ .get-char-code ch
+                and (>= code 65) (<= code 90)
+              , false
+          :schema $ quote $ Fn String (-> Bool)
+        'ascii-whitespace? $ %{} 'CodeEntry
+          :doc "|Return true when ch is an ASCII whitespace character."
+          :code $ quote $ defn ascii-whitespace? (ch)
+            or (= ch "| ") (= ch "|\n") (= ch "|") (= ch "|\t")
+          :schema $ quote $ Fn String (-> Bool)
+        'decode-describe-record-fields $ %{} 'CodeEntry
+          :doc "|Decode the fields JSON array of one portable record TypeDescription into RecordSpec."
+          :code $ quote $ defn decode-describe-record-fields (struct-name fields-json)
+            if (.empty? fields-json)
+              Result :err $ str "|record '" struct-name "|' in schema JSON has no fields"
+              loop
+                  xs fields-json
+                  acc $ empty-field-specs
+                match (destruct-list xs)
+                  (:none)
+                    Result :ok $ record-spec struct-name acc
+                  (:some item tail)
+                    match item
+                      (:object fobj)
+                        match (require-json-string-field fobj |name)
+                          (:err msg) (Result :err msg)
+                          (:ok col-name)
+                            match (require-json-object-field fobj |shape)
+                              (:err msg) (Result :err msg)
+                              (:ok shape-obj)
+                                match (decode-shape-scalar shape-obj)
+                                  (:err msg)
+                                    Result :err $ str "|in record '" struct-name "|' field '" col-name "|': " msg
+                                  (:ok parsed)
+                                    recur tail $ .append acc $ field-spec col-name (:scalar parsed) (:optional? parsed)
+                      _ $ Result :err "|field entry in schema describe JSON must be an object"
+          :schema $ quote $ Fn String (List JsonValue)
+            -> $ Result RecordSpec String
+        'decode-local-sym $ %{} 'CodeEntry
+          :doc "|Return a collision-free local binding symbol for a field inside decode-*-row."
+          :code $ quote $ defn decode-local-sym (field-name)
+            let
+                reserved $ [] |row |let |let? |fn |fn-type |if |do |match |loop |recur |cond |true |false |nil |Result |Some |None
+              if (.includes? reserved field-name) (str |field- field-name) field-name
+          :schema $ quote $ Fn String (-> String)
+        'decode-query-fields-json $ %{} 'CodeEntry
+          :doc "|Decode the result.fields array of a unionid query describe JSON payload."
+          :code $ quote $ defn decode-query-fields-json (fields-arr)
+            loop
+                xs fields-arr
+                acc $ empty-query-fields
+              match (destruct-list xs)
+                (:none) (Result :ok acc)
+                (:some item tail)
+                  match item
+                    (:object fobj)
+                      let?
+                          cname $ require-json-string-field fobj |name
+                          shape-obj $ require-json-object-field fobj |shape
+                          parsed $ decode-shape-scalar shape-obj
+                        recur tail $ .append acc $ QueryFieldSpec :column-name cname :scalar (:scalar parsed) :optional? (:optional? parsed)
+                    _ $ Result :err "|result field entry in query describe JSON must be an object"
+          :schema $ quote $ Fn (List JsonValue)
+            -> $ Result (List QueryFieldSpec) String
+        'decode-query-params-json $ %{} 'CodeEntry
+          :doc "|Decode the parameters array of a unionid query describe JSON payload."
+          :code $ quote $ defn decode-query-params-json (params-arr)
+            loop
+                xs params-arr
+                acc $ empty-query-params
+              match (destruct-list xs)
+                (:none) (Result :ok acc)
+                (:some item tail)
+                  match item
+                    (:object pobj)
+                      let?
+                          pname $ require-json-string-field pobj |name
+                          shape-obj $ require-json-object-field pobj |shape
+                          parsed $ decode-shape-scalar shape-obj
+                        recur tail $ .append acc $ QueryParamSpec :name pname :scalar (:scalar parsed) :optional? (:optional? parsed)
+                    _ $ Result :err "|parameter entry in query describe JSON must be an object"
+          :schema $ quote $ Fn (List JsonValue)
+            -> $ Result (List QueryParamSpec) String
+        'decode-shape-scalar $ %{} 'CodeEntry
+          :doc "|Decode a unionid portable TypeShape JSON object into ParsedFieldType."
+          :code $ quote $ defn decode-shape-scalar (shape-obj)
+            let?
+                kind $ require-json-string-field shape-obj |kind
+              cond
+                  = kind |int
+                  Result :ok $ ParsedFieldType :scalar (FieldScalar :int) :optional? false
+                (= kind |float)
+                  Result :ok $ ParsedFieldType :scalar (FieldScalar :float) :optional? false
+                (= kind |bool)
+                  Result :ok $ ParsedFieldType :scalar (FieldScalar :bool) :optional? false
+                (= kind |text)
+                  Result :ok $ ParsedFieldType :scalar (FieldScalar :text) :optional? false
+                (= kind |bytes)
+                  Result :ok $ ParsedFieldType :scalar (FieldScalar :bytes) :optional? false
+                (= kind |option)
+                  let?
+                      inner-obj $ require-json-object-field shape-obj |item
+                      inner-kind $ require-json-string-field inner-obj |kind
+                    cond
+                        = inner-kind |int
+                        Result :ok $ ParsedFieldType :scalar (FieldScalar :int) :optional? true
+                      (= inner-kind |float)
+                        Result :ok $ ParsedFieldType :scalar (FieldScalar :float) :optional? true
+                      (= inner-kind |bool)
+                        Result :ok $ ParsedFieldType :scalar (FieldScalar :bool) :optional? true
+                      (= inner-kind |text)
+                        Result :ok $ ParsedFieldType :scalar (FieldScalar :text) :optional? true
+                      (= inner-kind |bytes)
+                        Result :ok $ ParsedFieldType :scalar (FieldScalar :bytes) :optional? true
+                      true $ Result :err $ str "|unsupported Option item shape kind '" inner-kind "|' in portable schema JSON"
+                true $ Result :err $ str "|unsupported field shape kind '" kind "|' in portable schema JSON"
+          :schema $ quote $ Fn (Map String JsonValue)
+            -> $ Result ParsedFieldType String
+        'empty-field-specs $ %{} 'CodeEntry (:doc "|Return an empty typed List<FieldSpec>.")
+          :code $ quote $ defn empty-field-specs ()
+            assert-type ([]) (List FieldSpec)
+          :schema $ quote $ Fn
+            -> $ List FieldSpec
+        'empty-generated-defs $ %{} 'CodeEntry (:doc "|Return an empty typed List<GeneratedDef>.")
+          :code $ quote $ defn empty-generated-defs ()
+            assert-type ([]) (List GeneratedDef)
+          :schema $ quote $ Fn
+            -> $ List GeneratedDef
+        'empty-query-fields $ %{} 'CodeEntry (:doc "|Return an empty typed List<QueryFieldSpec>.")
+          :code $ quote $ defn empty-query-fields ()
+            assert-type ([]) (List QueryFieldSpec)
+          :schema $ quote $ Fn
+            -> $ List QueryFieldSpec
+        'empty-query-params $ %{} 'CodeEntry (:doc "|Return an empty typed List<QueryParamSpec>.")
+          :code $ quote $ defn empty-query-params ()
+            assert-type ([]) (List QueryParamSpec)
+          :schema $ quote $ Fn
+            -> $ List QueryParamSpec
+        'empty-record-specs $ %{} 'CodeEntry (:doc "|Return an empty typed List<RecordSpec>.")
+          :code $ quote $ defn empty-record-specs ()
+            assert-type ([]) (List RecordSpec)
+          :schema $ quote $ Fn
+            -> $ List RecordSpec
+        'empty-str-list $ %{} 'CodeEntry (:doc "|Return an empty typed List<String>.")
+          :code $ quote $ defn empty-str-list ()
+            assert-type ([]) (List String)
+          :schema $ quote $ Fn
+            -> $ List String
+        'field->calcit-type-cirru $ %{} 'CodeEntry
+          :doc "|Render the Calcit type expression for a FieldSpec (e.g. Number or (Option String))."
+          :code $ quote $ defn field->calcit-type-cirru (field)
+            let
+                base $ scalar->calcit-type $ :scalar field
+              if (:optional? field) (str "|(Option " base "|)") base
+          :schema $ quote $ Fn FieldSpec (-> String)
+        'field->row-decoder-fn $ %{} 'CodeEntry
+          :doc "|Select the zero-reflection unionid.wire column extractor function for a FieldSpec."
+          :code $ quote $ defn field->row-decoder-fn (field)
+            if (:optional? field)
+              match (:scalar field)
+                (:int) |row-opt-int
+                (:float) |row-opt-float
+                (:bool) |row-opt-bool
+                (:text) |row-opt-str
+                (:bytes) |row-opt-str
+              match (:scalar field)
+                (:int) |row-safe-int
+                (:float) |row-float
+                (:bool) |row-bool
+                (:text) |row-text
+                (:bytes) |row-text
+          :schema $ quote $ Fn FieldSpec (-> String)
+        'field->row-encoder-fn $ %{} 'CodeEntry
+          :doc "|Select the zero-reflection unionid.wire scalar/optional constructor function for a FieldSpec."
+          :code $ quote $ defn field->row-encoder-fn (field)
+            if (:optional? field)
+              match (:scalar field)
+                (:int) |unid-opt-int
+                (:float) |unid-opt-float
+                (:bool) |unid-opt-bool
+                (:text) |unid-opt-text
+                (:bytes) |unid-opt-text
+              match (:scalar field)
+                (:int) |unid-int
+                (:float) |unid-float
+                (:bool) |unid-bool
+                (:text) |unid-text
+                (:bytes) |unid-text
+          :schema $ quote $ Fn FieldSpec (-> String)
+        'field-spec $ %{} 'CodeEntry
+          :doc "|Construct a FieldSpec from a snake_case column name, automatically deriving its kebab-case Calcit struct field name."
+          :code $ quote $ defn field-spec (column-name scalar optional?)
+            FieldSpec :column-name column-name :field-name (snake->kebab column-name) :scalar scalar :optional? optional?
+          :schema $ quote $ Fn String FieldScalar Bool (-> FieldSpec)
+        'find-column-meta $ %{} 'CodeEntry
+          :doc "|Look up a ColumnMeta entry in UnidResponse :columns by column name."
+          :code $ quote $ defn find-column-meta (columns col-name)
+            loop
+                xs columns
+              match (destruct-list xs)
+                (:none) None
+                (:some cm tail)
+                  if
+                    = (:name cm) col-name
+                    Some cm
+                    recur tail
+          :schema $ quote $ Fn (List ColumnMeta) String
+            -> $ Option ColumnMeta
+        'find-query-field $ %{} 'CodeEntry (:doc "|Look up a QueryFieldSpec by column name.")
+          :code $ quote $ defn find-query-field (fields col-name)
+            loop
+                xs fields
+              match (destruct-list xs)
+                (:none) None
+                (:some qf tail)
+                  if
+                    = (:column-name qf) col-name
+                    Some qf
+                    recur tail
+          :schema $ quote $ Fn (List QueryFieldSpec) String
+            -> $ Option QueryFieldSpec
+        'gen-decode-row-cirru $ %{} 'CodeEntry
+          :doc "|Generate a flat, zero-reflection let? row decoder defn (decode-<prefix>-row) with explicit fn-type contract."
+          :code $ quote $ defn gen-decode-row-cirru (spec)
+            let
+                fn-name $ str |decode- (:record-prefix spec) |-row
+                struct-name $ :struct-name spec
+                header-line $ str "|defn " fn-name "| (row)"
+                type-line $ str "|  fn-type $ Fn (Map String UnidValue) (-> (Result " struct-name "| String))"
+                binding-lines $ loop
+                    xs $ :fields spec
+                    acc $ empty-str-list
+                  match (destruct-list xs)
+                    (:none) acc
+                    (:some f tail)
+                      let
+                          sym $ decode-local-sym $ :field-name f
+                          dec-fn $ field->row-decoder-fn f
+                          line $ str "|      " sym "| $ " dec-fn "| row |" $ :column-name f
+                        recur tail $ .append acc line
+                ctor-args $ loop
+                    xs $ :fields spec
+                    acc $ empty-str-list
+                  match (destruct-list xs)
+                    (:none) acc
+                    (:some f tail)
+                      let
+                          sym $ decode-local-sym $ :field-name f
+                        recur tail $ .append acc $ str |: (:field-name f) "| " sym
+                ctor-expr $ if (.empty? ctor-args) (str "|(" struct-name "|)")
+                  str struct-name "| " $ join-string ctor-args "| "
+                body-line $ str "|    Result :ok $ " ctor-expr
+                all-lines $ -> ([] header-line type-line "|  let?") (.concat binding-lines) (.append body-line)
+              join-string all-lines "|\n"
+          :schema $ quote $ Fn RecordSpec (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |deterministic-flat-let-decoder-and-reserved-sym)
+            :code $ quote $ do
+              let
+                  src "|type Task = {\n  id: int\n  owner_username: text\n  detail: Option<text>\n  pending: bool\n  created_at_ms: int\n}"
+                  expected "|defn decode-task-row (row)\n  fn-type $ Fn (Map String UnidValue) (-> (Result Task String))\n  let?\n      id $ row-safe-int row |id\n      owner-username $ row-text row |owner_username\n      detail $ row-opt-str row |detail\n      pending $ row-bool row |pending\n      created-at-ms $ row-safe-int row |created_at_ms\n    Result :ok $ Task :id id :owner-username owner-username :detail detail :pending pending :created-at-ms created-at-ms"
+                  cell-spec $ record-spec |GridCell $ []
+                    field-spec |row (FieldScalar :int) false
+                    field-spec |weight (FieldScalar :float) true
+                  expected-cell "|defn decode-grid-cell-row (row)\n  fn-type $ Fn (Map String UnidValue) (-> (Result GridCell String))\n  let?\n      field-row $ row-safe-int row |row\n      weight $ row-opt-float row |weight\n    Result :ok $ GridCell :row field-row :weight weight"
+                match (parse-unid-type-defs src)
+                  (:err msg) (assert= msg |unexpected)
+                  (:ok specs)
+                    match (.get specs 0)
+                      (:none) (assert= true false)
+                      (:some spec)
+                        assert= (gen-decode-row-cirru spec) expected
+                assert= (gen-decode-row-cirru cell-spec) expected-cell
+                , true
+        'gen-defstruct-cirru $ %{} 'CodeEntry
+          :doc "|Generate deterministic Calcit defstruct Cirru source for a RecordSpec."
+          :code $ quote $ defn gen-defstruct-cirru (spec)
+            let
+                field-parts $ loop
+                    xs $ :fields spec
+                    acc $ empty-str-list
+                  match (destruct-list xs)
+                    (:none) acc
+                    (:some f tail)
+                      recur tail $ .append acc $ str "|(:" (:field-name f) "| " (field->calcit-type-cirru f) "|)"
+              if (.empty? field-parts)
+                str "|defstruct " $ :struct-name spec
+                str "|defstruct " (:struct-name spec) "| " $ join-string field-parts "| "
+          :schema $ quote $ Fn RecordSpec (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |deterministic-defstruct-generation)
+            :code $ quote $ do
+              let
+                  src "|type Task = {\n  id: int\n  owner_username: text\n  detail: Option<text>\n  pending: bool\n  created_at_ms: int\n}"
+                match (parse-unid-type-defs src)
+                  (:err msg) (assert= msg |unexpected)
+                  (:ok specs)
+                    match (.get specs 0)
+                      (:none) (assert= true false)
+                      (:some spec)
+                        assert= (gen-defstruct-cirru spec) "|defstruct Task (:id Number) (:owner-username String) (:detail (Option String)) (:pending Bool) (:created-at-ms Number)"
+                , true
+        'gen-encode-row-cirru $ %{} 'CodeEntry
+          :doc "|Generate a zero-reflection row encoder defn (encode-<prefix>-row) mapping kebab-case struct fields back to snake_case UnidValue map entries."
+          :code $ quote $ defn gen-encode-row-cirru (spec)
+            let
+                fn-name $ str |encode- (:record-prefix spec) |-row
+                struct-name $ :struct-name spec
+                header-line $ str "|defn " fn-name "| (record)"
+                type-line $ str "|  fn-type $ Fn " struct-name "| (-> (Map String UnidValue))"
+                entry-lines $ loop
+                    xs $ :fields spec
+                    acc $ empty-str-list
+                  match (destruct-list xs)
+                    (:none) acc
+                    (:some f tail)
+                      let
+                          enc-fn $ field->row-encoder-fn f
+                          line $ str "|    |" (:column-name f) "| $ " enc-fn "| (:" (:field-name f) "| record)"
+                        recur tail $ .append acc line
+                all-lines $ if (.empty? entry-lines) ([] header-line type-line "|  empty-unid-map")
+                  .concat ([] header-line type-line "|  {}") entry-lines
+              join-string all-lines "|\n"
+          :schema $ quote $ Fn RecordSpec (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |deterministic-encoder-generation)
+            :code $ quote $ do
+              let
+                  src "|type Task = {\n  id: int\n  owner_username: text\n  detail: Option<text>\n  pending: bool\n  created_at_ms: int\n}"
+                  expected "|defn encode-task-row (record)\n  fn-type $ Fn Task (-> (Map String UnidValue))\n  {}\n    |id $ unid-int (:id record)\n    |owner_username $ unid-text (:owner-username record)\n    |detail $ unid-opt-text (:detail record)\n    |pending $ unid-bool (:pending record)\n    |created_at_ms $ unid-int (:created-at-ms record)"
+                match (parse-unid-type-defs src)
+                  (:err msg) (assert= msg |unexpected)
+                  (:ok specs)
+                    match (.get specs 0)
+                      (:none) (assert= true false)
+                      (:some spec)
+                        assert= (gen-encode-row-cirru spec) expected
+                , true
+        'gen-record-defs $ %{} 'CodeEntry
+          :doc "|Emit ordered GeneratedDef items (defstruct, decode-*-row, encode-*-row) for each RecordSpec."
+          :code $ quote $ defn gen-record-defs (specs)
+            loop
+                xs specs
+                acc $ empty-generated-defs
+              match (destruct-list xs)
+                (:none) acc
+                (:some spec tail)
+                  let
+                      struct-def $ GeneratedDef :def-name (:struct-name spec) :kind |defstruct :cirru $ gen-defstruct-cirru spec
+                      dec-def $ GeneratedDef :def-name
+                        str |decode- (:record-prefix spec) |-row
+                        , :kind |decode-row :cirru $ gen-decode-row-cirru spec
+                      enc-def $ GeneratedDef :def-name
+                        str |encode- (:record-prefix spec) |-row
+                        , :kind |encode-row :cirru $ gen-encode-row-cirru spec
+                    recur tail $ -> acc (.append struct-def) (.append dec-def) (.append enc-def)
+          :schema $ quote $ Fn (List RecordSpec)
+            -> $ List GeneratedDef
+        'gen-record-module-cirru $ %{} 'CodeEntry
+          :doc "|Emit the complete deterministic Cirru source module (defstruct + decode-*-row + encode-*-row) for a list of RecordSpec definitions."
+          :code $ quote $ defn gen-record-module-cirru (specs)
+            let
+                defs $ gen-record-defs specs
+                def-blocks $ loop
+                    xs defs
+                    acc $ empty-str-list
+                  match (destruct-list xs)
+                    (:none) acc
+                    (:some d tail)
+                      recur tail $ .append acc $ :cirru d
+              join-string def-blocks "|\n\n"
+          :schema $ quote $ Fn (List RecordSpec) (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |multi-record-module-and-wire-imports)
+            :code $ quote $ do
+              let
+                  src "|type Task = {\n  id: int\n  owner_username: text\n  detail: Option<text>\n}\n\ntype MetricPoint = {\n  metric_key: text\n  sample_value: float\n  active: bool\n}"
+                match (parse-unid-type-defs src)
+                  (:err msg) (assert= msg |unexpected)
+                  (:ok specs)
+                    let
+                        defs $ gen-record-defs specs
+                        mod-src $ gen-record-module-cirru specs
+                        imports-src $ gen-wire-refer-cirru specs
+                      assert= (.len defs) 6
+                      assert= (gen-wire-refer-cirru specs) "|unionid.wire :refer $ UnidValue row-safe-int unid-int row-text unid-text row-opt-str unid-opt-text row-float unid-float row-bool unid-bool"
+                      assert=
+                        .includes? mod-src "|defstruct Task (:id Number) (:owner-username String) (:detail (Option String))"
+                        , true
+                      assert= (.includes? mod-src "|defn decode-metric-point-row (row)") true
+                      assert= (.includes? mod-src "|defn encode-metric-point-row (record)") true
+                      assert= (.includes? imports-src |row-opt-str) true
+                , true
+        'gen-wire-refer-cirru $ %{} 'CodeEntry
+          :doc "|Generate the minimal Cirru :require import rule ('unionid.wire :refer $ UnidValue ...') needed by generated record codecs."
+          :code $ quote $ defn gen-wire-refer-cirru (specs)
+            let
+                used $ loop
+                    xs specs
+                    ordered $ [] |UnidValue
+                  match (destruct-list xs)
+                    (:none) ordered
+                    (:some spec tail)
+                      let
+                          next-ordered $ loop
+                              fs $ :fields spec
+                              o ordered
+                            match (destruct-list fs)
+                              (:none) o
+                              (:some f ftail)
+                                let
+                                    dec-fn $ field->row-decoder-fn f
+                                    enc-fn $ field->row-encoder-fn f
+                                    o1 $ if (.includes? o dec-fn) o $ .append o dec-fn
+                                    o2 $ if (.includes? o1 enc-fn) o1 $ .append o1 enc-fn
+                                  recur ftail o2
+                        recur tail next-ordered
+              str "|unionid.wire :refer $ " $ join-string used "| "
+          :schema $ quote $ Fn (List RecordSpec) (-> String)
+        'parse-one-field-entry $ %{} 'CodeEntry
+          :doc "|Parse one 'column_name: type [= default]' entry inside a .unid record declaration into FieldSpec."
+          :code $ quote $ defn parse-one-field-entry (struct-name entry)
+            match (split-once-char entry |:)
+              (:none)
+                Result :err $ str "|malformed field declaration '" entry "|' in record '" struct-name "|' (expected 'name: type')"
+              (:some pair)
+                let
+                    col-name $ trim $ :left pair
+                    rhs $ trim $ :right pair
+                  if
+                    not $ valid-column-ident? col-name
+                    Result :err $ str "|invalid field name '" col-name "|' in record '" struct-name |'
+                    let?
+                        ty-text $ strip-field-default rhs
+                        parsed $ parse-unid-field-type ty-text
+                      Result :ok $ field-spec col-name (:scalar parsed) (:optional? parsed)
+          :schema $ quote $ Fn String String
+            -> $ Result FieldSpec String
+        'parse-query-describe-json $ %{} 'CodeEntry
+          :doc "|Decode the versioned JSON contract emitted by 'unionid query describe --schema <schema> --file <query>' into QueryContract."
+          :code $ quote $ defn parse-query-describe-json (json-text)
+            match (json:parse json-text)
+              (:err msg)
+                Result :err $ str "|invalid unionid query describe JSON: " msg
+              (:ok doc)
+                match doc
+                  (:object root)
+                    let?
+                        operation $ require-json-string-field root |operation
+                        query-digest $ require-json-string-field root |query_digest
+                        canonical-source $ require-json-string-field root |canonical_source
+                        params-arr $ require-json-array-field root |parameters
+                        params $ decode-query-params-json params-arr
+                        res-obj $ require-json-object-field root |result
+                        cardinality $ require-json-string-field res-obj |cardinality
+                        affected-rows? $ require-json-bool-field res-obj |affected_rows
+                        fields-arr $ require-json-array-field res-obj |fields
+                        fields $ decode-query-fields-json fields-arr
+                      Result :ok $ QueryContract :operation operation :cardinality cardinality :query-digest query-digest :canonical-source canonical-source :affected-rows? affected-rows? :parameters params :fields fields
+                  _ $ Result :err "|unionid query describe JSON root must be an object"
+          :schema $ quote $ Fn String
+            -> $ Result QueryContract String
+        'parse-record-fields-block $ %{} 'CodeEntry
+          :doc "|Parse the interior of a .unid record '{ ... }' block into a validated RecordSpec."
+          :code $ quote $ defn parse-record-fields-block (struct-name body)
+            let?
+                entries $ split-field-entries body
+              if (.empty? entries)
+                Result :err $ str "|record '" struct-name "|' must declare at least one field"
+                loop
+                    xs entries
+                    seen-cols $ empty-str-list
+                    seen-fields $ empty-str-list
+                    acc $ empty-field-specs
+                  match (destruct-list xs)
+                    (:none)
+                      Result :ok $ record-spec struct-name acc
+                    (:some entry tail)
+                      match (parse-one-field-entry struct-name entry)
+                        (:err msg)
+                          Result :err $ str "|in record '" struct-name "|': " msg
+                        (:ok fs)
+                          let
+                              col $ :column-name fs
+                              fld $ :field-name fs
+                            if (.includes? seen-cols col)
+                              Result :err $ str "|duplicate column '" col "|' in record '" struct-name |'
+                              if (.includes? seen-fields fld)
+                                Result :err $ str "|duplicate kebab-case field ':" fld "|' in record '" struct-name |'
+                                recur tail (.append seen-cols col) (.append seen-fields fld) (.append acc fs)
+          :schema $ quote $ Fn String String
+            -> $ Result RecordSpec String
+        'parse-scalar-name $ %{} 'CodeEntry
+          :doc "|Parse a base .unid scalar type name (int, float, bool, text, bytes and standard aliases) into FieldScalar."
+          :code $ quote $ defn parse-scalar-name (raw)
+            let
+                t $ trim raw
+              cond
+                  or (= t |int) (= t |i64) (= t |integer)
+                  Result :ok $ FieldScalar :int
+                (or (= t |float) (= t |f64) (= t |double))
+                  Result :ok $ FieldScalar :float
+                (or (= t |bool) (= t |boolean))
+                  Result :ok $ FieldScalar :bool
+                (or (= t |text) (= t |string))
+                  Result :ok $ FieldScalar :text
+                (= t |bytes)
+                  Result :ok $ FieldScalar :bytes
+                true $ Result :err $ str "|unsupported .unid scalar type: '" t |'
+          :schema $ quote $ Fn String
+            -> $ Result FieldScalar String
+        'parse-schema-json $ %{} 'CodeEntry
+          :doc "|Parse RecordSpec definitions from unionid schema JSON output (supports 'unionid schema describe', 'unionid schema check --format json', and 'introspect: schema' payloads)."
+          :code $ quote $ defn parse-schema-json (json-text)
+            match (json:parse json-text)
+              (:err msg)
+                Result :err $ str "|invalid unionid schema JSON: " msg
+              (:ok doc)
+                match doc
+                  (:object root)
+                    match (.get root |types)
+                      (:some types-val)
+                        match types-val
+                          (:array types-arr)
+                            loop
+                                xs types-arr
+                                acc $ empty-record-specs
+                              match (destruct-list xs)
+                                (:none) (Result :ok acc)
+                                (:some item tail)
+                                  match item
+                                    (:object tobj)
+                                      match (require-json-string-field tobj |name)
+                                        (:err msg) (Result :err msg)
+                                        (:ok type-name)
+                                          match (require-json-object-field tobj |shape)
+                                            (:err msg) (Result :err msg)
+                                            (:ok shape-obj)
+                                              match (require-json-string-field shape-obj |kind)
+                                                (:err msg) (Result :err msg)
+                                                (:ok kind)
+                                                  if (= kind |record)
+                                                    match (require-json-array-field shape-obj |fields)
+                                                      (:err msg) (Result :err msg)
+                                                      (:ok fields-arr)
+                                                        match (decode-describe-record-fields type-name fields-arr)
+                                                          (:err msg) (Result :err msg)
+                                                          (:ok spec)
+                                                            recur tail $ .append acc spec
+                                                    recur tail acc
+                                    _ $ Result :err "|entry in 'types' array of schema describe JSON must be an object"
+                          _ $ Result :err "|'types' field in schema JSON must be an array"
+                      (:none)
+                        match (.get root |normalized)
+                          (:some norm-val)
+                            match norm-val
+                              (:string norm-src) (parse-unid-type-defs norm-src)
+                              _ $ Result :err "|'normalized' field in unionid schema check JSON must be a string"
+                          (:none)
+                            match (.get root |schema_source)
+                              (:some src-val)
+                                match src-val
+                                  (:string src-text) (parse-unid-type-defs src-text)
+                                  _ $ Result :err "|'schema_source' field in introspection JSON must be a string"
+                              (:none)
+                                Result :err "|unrecognized unionid schema JSON: expected 'types' (schema describe), 'normalized' (schema check), or 'schema_source' (introspection)"
+                  _ $ Result :err "|unionid schema JSON root must be an object"
+          :schema $ quote $ Fn String
+            -> $ Result (List RecordSpec) String
+          :tests $ [] $ %{} 'TestEntry (:name |describe-and-check-json-formats)
+            :code $ quote $ do
+              let
+                  unid-src "|type Task = {\n  id: int\n  owner_username: text\n  detail: Option<text>\n  pending: bool\n}\n"
+                  describe-json "|{\"version\":4,\"types\":[{\"id\":\"1\",\"name\":\"State\",\"shape\":{\"kind\":\"sum\",\"variants\":[]}},{\"id\":\"2\",\"name\":\"Task\",\"shape\":{\"kind\":\"record\",\"fields\":[{\"id\":\"3\",\"name\":\"id\",\"shape\":{\"kind\":\"int\",\"min\":\"-1\",\"max\":\"1\"},\"input_omittable\":false},{\"id\":\"4\",\"name\":\"owner_username\",\"shape\":{\"kind\":\"text\",\"encoding\":\"utf-8\"},\"input_omittable\":false},{\"id\":\"5\",\"name\":\"detail\",\"shape\":{\"kind\":\"option\",\"item\":{\"kind\":\"text\",\"encoding\":\"utf-8\"}},\"input_omittable\":true},{\"id\":\"6\",\"name\":\"pending\",\"shape\":{\"kind\":\"bool\"},\"input_omittable\":false}]}}],\"tables\":[]}"
+                  check-json "|{\"schema\":{\"revision\":1,\"hash\":\"sha256:abc\"},\"normalized\":\"struct Task {\\n  id: int\\n  owner_username: text\\n  detail: Option<text>\\n  pending: bool\\n}\\n\"}"
+                assert= (parse-schema-json describe-json) (parse-unid-type-defs unid-src)
+                assert= (parse-schema-json check-json) (parse-unid-type-defs unid-src)
+                assert=
+                  .err? $ parse-schema-json |not-json
+                  , true
+                assert=
+                  .err? $ parse-schema-json "|{\"unexpected\":1}"
+                  , true
+                , true
+        'parse-unid-field-type $ %{} 'CodeEntry
+          :doc "|Parse a .unid column type expression (scalar or Option<scalar>) into ParsedFieldType."
+          :code $ quote $ defn parse-unid-field-type (raw-type)
+            let
+                t $ trim raw-type
+              if (.empty? t) (Result :err "|field type must not be empty")
+                if (.starts-with? t |Option<)
+                  if
+                    not $ .ends-with? t |>
+                    Result :err $ str "|malformed Option field type (missing closing '>'): '" t |'
+                    let
+                        inner $ trim $ .strip-suffix (.strip-prefix t |Option<) |>
+                      if (.empty? inner) (Result :err "|Option<> requires an inner scalar type")
+                        match (parse-scalar-name inner)
+                          (:ok scalar)
+                            Result :ok $ ParsedFieldType :scalar scalar :optional? true
+                          (:err _)
+                            Result :err $ str "|unsupported or nested Option inner type in '" t |'
+                  if (.includes? t |<)
+                    Result :err $ str "|unsupported parameterized .unid field type: '" t |'
+                    match (parse-scalar-name t)
+                      (:ok scalar)
+                        Result :ok $ ParsedFieldType :scalar scalar :optional? false
+                      (:err msg) (Result :err msg)
+          :schema $ quote $ Fn String
+            -> $ Result ParsedFieldType String
+        'parse-unid-type-defs $ %{} 'CodeEntry
+          :doc "|Parse declarative .unid record declarations ('type Name = { ... }' and 'struct Name { ... }') into ordered RecordSpec values, mapping snake_case DB columns to kebab-case Calcit struct fields."
+          :code $ quote $ defn parse-unid-type-defs (unid-source)
+            let?
+                clean-src $ strip-unid-comments unid-source
+              loop
+                  cur clean-src
+                  seen-types $ empty-str-list
+                  acc $ empty-record-specs
+                let
+                    trimmed $ trim cur
+                  if (.empty? trimmed) (Result :ok acc)
+                    match (take-ident-prefix trimmed)
+                      (:none)
+                        Result :err $ str "|unexpected token in .unid schema near: " $ .slice trimmed 0 (Some 32)
+                      (:some kw-pair)
+                        let
+                            kw $ :left kw-pair
+                            after-kw $ trim $ :right kw-pair
+                          cond
+                              = kw |type
+                              match (take-ident-prefix after-kw)
+                                (:none) (Result :err "|expected PascalCase type name after 'type'")
+                                (:some name-pair)
+                                  let
+                                      type-name $ :left name-pair
+                                      after-name $ trim $ :right name-pair
+                                    if
+                                      not $ valid-type-ident? type-name
+                                      Result :err $ str "|invalid record type name '" type-name "|' (must start with an uppercase ASCII letter)"
+                                      if
+                                        not $ .starts-with? after-name |=
+                                        Result :err $ str "|expected '=' after 'type " type-name |'
+                                        let
+                                            after-eq $ trim $ .strip-prefix after-name |=
+                                          if (.starts-with? after-eq |{)
+                                            if (.includes? seen-types type-name)
+                                              Result :err $ str "|duplicate record type '" type-name |'
+                                              match (take-brace-block after-eq false)
+                                                (:err msg) (Result :err msg)
+                                                (:ok blk)
+                                                  match
+                                                    parse-record-fields-block type-name $ :left blk
+                                                    (:err msg) (Result :err msg)
+                                                    (:ok spec)
+                                                      recur (:right blk) (.append seen-types type-name) (.append acc spec)
+                                            if
+                                              or (.starts-with? after-eq ||)
+                                                match (take-ident-prefix after-eq)
+                                                  (:none) false
+                                                  (:some vp)
+                                                    and
+                                                      valid-type-ident? $ :left vp
+                                                      .starts-with?
+                                                        trim $ :right vp
+                                                        , ||
+                                              recur (skip-sum-type-body after-eq) seen-types acc
+                                              Result :err $ str "|expected '{ ... }' record definition after 'type " type-name "| ='"
+                            (= kw |struct)
+                              match (take-ident-prefix after-kw)
+                                (:none) (Result :err "|expected PascalCase struct name after 'struct'")
+                                (:some name-pair)
+                                  let
+                                      type-name $ :left name-pair
+                                      after-name $ trim $ :right name-pair
+                                    if
+                                      not $ valid-type-ident? type-name
+                                      Result :err $ str "|invalid struct name '" type-name "|' (must start with an uppercase ASCII letter)"
+                                      if (.includes? seen-types type-name)
+                                        Result :err $ str "|duplicate record type '" type-name |'
+                                        match (take-brace-block after-name false)
+                                          (:err msg) (Result :err msg)
+                                          (:ok blk)
+                                            match
+                                              parse-record-fields-block type-name $ :left blk
+                                              (:err msg) (Result :err msg)
+                                              (:ok spec)
+                                                recur (:right blk) (.append seen-types type-name) (.append acc spec)
+                            (or (= kw |enum) (= kw |table) (= kw |create) (= kw |sequence))
+                              match (skip-non-record-statement trimmed)
+                                (:err msg) (Result :err msg)
+                                (:ok rem) (recur rem seen-types acc)
+                            true $ Result :err $ str "|unexpected top-level declaration '" kw "|' in .unid schema"
+          :schema $ quote $ Fn String
+            -> $ Result (List RecordSpec) String
+          :tests $ [] $ %{} 'TestEntry (:name |multi-type-unid-source-comments-and-errors)
+            :code $ quote $ do
+              let
+                  schema-src "|# Declarative unionid schema\nsequence task_seq start 1\n\nenum TaskState {\n  Pending\n  Done\n}\n\ntype StatusAlias = Pending | Done\n\ntype Task = {\n  id: int # primary key\n  owner_username: text\n  detail: Option<text>\n  pending: bool\n  effort_score: float\n  parent_id: Option<int>\n  completion_ratio: Option<float>\n  pinned: Option<bool>\n  digest_b64: bytes\n  attachment_blob: Option<bytes>\n  created_at_ms: int\n}\n\nstruct AuditLog {\n  log_id: int, actor_name: text = \"system #default\", extra_note: Option<text>\n}\n\ntable tasks: Task {\n  key id\n}\n\ncreate index tasks (owner_username)\n"
+                match (parse-unid-type-defs schema-src)
+                  (:err msg) (assert= msg |unexpected-parse-error)
+                  (:ok specs)
+                    do
+                      assert= (.len specs) 2
+                      match (.get specs 0)
+                        (:none) (assert= true false)
+                        (:some task-spec)
+                          do
+                            assert= (:struct-name task-spec) |Task
+                            assert= (:record-prefix task-spec) |task
+                            assert=
+                              .len $ :fields task-spec
+                              , 11
+                            assert=
+                              .get (:fields task-spec) 1
+                              Some $ FieldSpec :column-name |owner_username :field-name |owner-username :scalar (FieldScalar :text) :optional? false
+                            assert=
+                              .get (:fields task-spec) 2
+                              Some $ FieldSpec :column-name |detail :field-name |detail :scalar (FieldScalar :text) :optional? true
+                            assert=
+                              .get (:fields task-spec) 5
+                              Some $ FieldSpec :column-name |parent_id :field-name |parent-id :scalar (FieldScalar :int) :optional? true
+                            assert=
+                              .get (:fields task-spec) 8
+                              Some $ FieldSpec :column-name |digest_b64 :field-name |digest-b64 :scalar (FieldScalar :bytes) :optional? false
+                            assert=
+                              .get (:fields task-spec) 10
+                              Some $ FieldSpec :column-name |created_at_ms :field-name |created-at-ms :scalar (FieldScalar :int) :optional? false
+                      match (.get specs 1)
+                        (:none) (assert= true false)
+                        (:some audit-spec)
+                          do
+                            assert= (:struct-name audit-spec) |AuditLog
+                            assert= (:record-prefix audit-spec) |audit-log
+                            assert=
+                              .len $ :fields audit-spec
+                              , 3
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { id: uuid }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { id: Option<uuid> }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { id: Option<Option<text>> }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { id: Option<> }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { id: Option<text }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { broken_field }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type bad = { id: int }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { 123col: int }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { id: int, id: text }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Task = { id: int }\ntype Task = { id: text }"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|type Bad = { id: int"
+                  , true
+                assert=
+                  .err? $ parse-unid-type-defs "|struct Bad { s: text = \"unterminated }"
+                  , true
+                , true
+        'pascal->kebab $ %{} 'CodeEntry
+          :doc "|Convert a PascalCase or CamelCase record name (such as Task, TodoItem, HTTPRequest, UserID) to kebab-case (task, todo-item, http-request, user-id)."
+          :code $ quote $ defn pascal->kebab (s)
+            let
+                raw $ loop
+                    xs $ .chars s
+                    prev-kind |start
+                    acc |
+                  match (destruct-list xs)
+                    (:none) acc
+                    (:some ch tail)
+                      if
+                        or (= ch |_) (= ch |-)
+                        if
+                          or (= prev-kind |start) (= prev-kind |sep)
+                          recur tail prev-kind acc
+                          recur tail |sep $ str acc |-
+                        if (ascii-upper? ch)
+                          let
+                              low $ ascii-char-lower ch
+                              next-lower? $ match (destruct-list tail)
+                                (:none) false
+                                (:some nxt _) (ascii-lower? nxt)
+                              need-sep? $ or (= prev-kind |lower)
+                                and (= prev-kind |upper) next-lower?
+                            recur tail |upper $ if need-sep? (str acc |- low) (str acc low)
+                          recur tail |lower $ str acc ch
+              if (.ends-with? raw |-) (.strip-suffix raw |-) raw
+          :schema $ quote $ Fn String (-> String)
+          :tests $ [] $ %{} 'TestEntry (:name |snake-and-pascal-case-mapping)
+            :code $ quote $ do
+              assert= (snake->kebab |id) |id
+              assert= (snake->kebab |owner_username) |owner-username
+              assert= (snake->kebab |created_at_ms) |created-at-ms
+              assert= (pascal->kebab |Task) |task
+              assert= (pascal->kebab |TaskRecord) |task-record
+              assert= (pascal->kebab |TodoItem) |todo-item
+              assert= (pascal->kebab |HTTPRequest) |http-request
+              assert= (pascal->kebab |UserID) |user-id
+              assert= (pascal->kebab |OAuth2Token) |o-auth2-token
+              assert= (pascal->kebab |AuditLogV2) |audit-log-v2
+              , true
+        'record-spec $ %{} 'CodeEntry
+          :doc "|Construct a RecordSpec from a PascalCase struct name and FieldSpec list, deriving :record-prefix via pascal->kebab."
+          :code $ quote $ defn record-spec (struct-name fields)
+            RecordSpec :struct-name struct-name :record-prefix (pascal->kebab struct-name) :fields fields
+          :schema $ quote $ Fn String (List FieldSpec) (-> RecordSpec)
+        'record-spec-with-prefix $ %{} 'CodeEntry
+          :doc "|Construct a RecordSpec with an explicit custom :record-prefix for decode-<prefix>-row and encode-<prefix>-row."
+          :code $ quote $ defn record-spec-with-prefix (struct-name record-prefix fields) (RecordSpec :struct-name struct-name :record-prefix record-prefix :fields fields)
+          :schema $ quote $ Fn String String (List FieldSpec) (-> RecordSpec)
+        'scalar->calcit-type $ %{} 'CodeEntry
+          :doc "|Map a FieldScalar to its Static-Core Calcit nominal type name (Number, Bool, or String)."
+          :code $ quote $ defn scalar->calcit-type (scalar)
+            match scalar
+              (:int) |Number
+              (:float) |Number
+              (:bool) |Bool
+              (:text) |String
+              (:bytes) |String
+          :schema $ quote $ Fn FieldScalar (-> String)
+        'skip-non-record-statement $ %{} 'CodeEntry
+          :doc "|Advance past a non-record .unid schema statement (table, enum, create index/reference, sequence)."
+          :code $ quote $ defn skip-non-record-statement (s)
+            match (split-once-char s "|\n")
+              (:none)
+                if (.includes? s |{)
+                  match (split-once-char s |{)
+                    (:none) (Result :ok |)
+                    (:some p)
+                      let?
+                          blk $ take-brace-block
+                            str |{ $ :right p
+                            , true
+                        Result :ok $ :right blk
+                  Result :ok |
+              (:some line-pair)
+                let
+                    first-line $ :left line-pair
+                  if (.includes? first-line |{)
+                    match (split-once-char s |{)
+                      (:none)
+                        Result :ok $ :right line-pair
+                      (:some p)
+                        let?
+                            blk $ take-brace-block
+                              str |{ $ :right p
+                              , true
+                          Result :ok $ :right blk
+                    Result :ok $ :right line-pair
+          :schema $ quote $ Fn String
+            -> $ Result String String
+        'skip-sum-type-body $ %{} 'CodeEntry
+          :doc "|Skip variant lines of a 'type Name = | Variant ...' sum type until the next top-level .unid declaration."
+          :code $ quote $ defn skip-sum-type-body (s)
+            loop
+                cur s
+              let
+                  trimmed $ trim cur
+                if (.empty? trimmed) | $ match (take-ident-prefix trimmed)
+                  (:some p)
+                    let
+                        kw $ :left p
+                        after-kw $ :right p
+                      if
+                        and (top-level-keyword? kw)
+                          match
+                            destruct-list $ .chars after-kw
+                            (:none) false
+                            (:some c _) (ascii-whitespace? c)
+                        , trimmed $ match (split-once-char trimmed "|\n")
+                          (:none) |
+                          (:some lp)
+                            recur $ :right lp
+                  (:none)
+                    match (split-once-char trimmed "|\n")
+                      (:none) |
+                      (:some lp)
+                        recur $ :right lp
+          :schema $ quote $ Fn String (-> String)
+        'snake->kebab $ %{} 'CodeEntry
+          :doc "|Convert a snake_case column identifier (such as owner_username or created_at_ms) to kebab-case (owner-username, created-at-ms)."
+          :code $ quote $ defn snake->kebab (s) (.replace s |_ |-)
+          :schema $ quote $ Fn String (-> String)
+        'split-field-entries $ %{} 'CodeEntry
+          :doc "|Split a record '{ ... }' interior into individual field declarations at top-level commas and newlines."
+          :code $ quote $ defn split-field-entries (body)
+            loop
+                xs $ .chars body
+                angle-depth 0
+                paren-depth 0
+                in-quote? false
+                escaped? false
+                cur |
+                acc $ empty-str-list
+              match (destruct-list xs)
+                (:none)
+                  if
+                    not $ and (= angle-depth 0) (= paren-depth 0) (not in-quote?)
+                    Result :err "|unbalanced '<...>' or '(...)' in .unid record field block"
+                    let
+                        trimmed $ trim cur
+                      Result :ok $ if (.empty? trimmed) acc $ .append acc trimmed
+                (:some ch tail)
+                  if in-quote?
+                    if escaped?
+                      recur tail angle-depth paren-depth true false (str cur ch) acc
+                      if (= ch |\)
+                        recur tail angle-depth paren-depth true true (str cur ch) acc
+                        if (= ch "|\"")
+                          recur tail angle-depth paren-depth false false (str cur ch) acc
+                          recur tail angle-depth paren-depth true false (str cur ch) acc
+                    if (= ch "|\"")
+                      recur tail angle-depth paren-depth true false (str cur ch) acc
+                      if (= ch |<)
+                        recur tail (+ angle-depth 1) paren-depth false false (str cur ch) acc
+                        if (= ch |>)
+                          if (> angle-depth 0)
+                            recur tail (- angle-depth 1) paren-depth false false (str cur ch) acc
+                            Result :err "|unexpected '>' in .unid record field declaration"
+                          if
+                            or (= ch "|(") (= ch |[)
+                            recur tail angle-depth (+ paren-depth 1) false false (str cur ch) acc
+                            if
+                              or (= ch "|)") (= ch |])
+                              if (> paren-depth 0)
+                                recur tail angle-depth (- paren-depth 1) false false (str cur ch) acc
+                                Result :err "|unexpected closing bracket in .unid record field declaration"
+                              if
+                                and (= angle-depth 0) (= paren-depth 0)
+                                  or (= ch |,) (= ch "|\n")
+                                let
+                                    trimmed $ trim cur
+                                  recur tail 0 0 false false | $ if (.empty? trimmed) acc $ .append acc trimmed
+                                recur tail angle-depth paren-depth false false (str cur ch) acc
+          :schema $ quote $ Fn String
+            -> $ Result (List String) String
+        'split-once-char $ %{} 'CodeEntry
+          :doc "|Split s at the first occurrence of sep into Option<StrPair>."
+          :code $ quote $ defn split-once-char (s sep)
+            match (.find-index s sep)
+              (:none) None
+              (:some idx)
+                Some $ StrPair :left
+                  .slice s 0 $ Some idx
+                  , :right $ .slice s
+                    + idx $ .len sep
+                    , None
+          :schema $ quote $ Fn String String
+            -> $ Option StrPair
+        'strip-field-default $ %{} 'CodeEntry
+          :doc "|Strip an optional '= <default>' suffix from a .unid field type expression."
+          :code $ quote $ defn strip-field-default (type-and-default)
+            loop
+                xs $ .chars type-and-default
+                angle-depth 0
+                idx 0
+              match (destruct-list xs)
+                (:none)
+                  Result :ok $ trim type-and-default
+                (:some ch tail)
+                  if (= ch |<)
+                    recur tail (+ angle-depth 1) (+ idx 1)
+                    if (= ch |>)
+                      recur tail
+                        if (> angle-depth 0) (- angle-depth 1) 0
+                        + idx 1
+                      if
+                        and (= angle-depth 0) (= ch |=)
+                        let
+                            ty-part $ trim $ .slice type-and-default 0 (Some idx)
+                            def-part $ trim $ .slice type-and-default (+ idx 1) None
+                          if (.empty? def-part)
+                            Result :err "|missing default value expression after '=' in field declaration"
+                            Result :ok ty-part
+                        recur tail angle-depth $ + idx 1
+          :schema $ quote $ Fn String
+            -> $ Result String String
+        'strip-unid-comments $ %{} 'CodeEntry
+          :doc "|Strip all # comments across a multi-line .unid document."
+          :code $ quote $ defn strip-unid-comments (source)
+            loop
+                lines $ .split-lines source
+                line-no 1
+                acc $ empty-str-list
+              match (destruct-list lines)
+                (:none)
+                  Result :ok $ join-string acc "|\n"
+                (:some ln tail)
+                  match (strip-unid-line-comment ln)
+                    (:ok clean)
+                      recur tail (+ line-no 1) (.append acc clean)
+                    (:err msg)
+                      Result :err $ str "|line " (.to-string line-no) "|: " msg
+          :schema $ quote $ Fn String
+            -> $ Result String String
+        'strip-unid-line-comment $ %{} 'CodeEntry
+          :doc "|Strip trailing # comments from a single .unid source line while preserving # inside double-quoted string literals."
+          :code $ quote $ defn strip-unid-line-comment (line)
+            loop
+                xs $ .chars line
+                in-quote? false
+                escaped? false
+                acc |
+              match (destruct-list xs)
+                (:none)
+                  if in-quote? (Result :err "|unterminated string literal in .unid source") (Result :ok acc)
+                (:some ch tail)
+                  if in-quote?
+                    if escaped?
+                      recur tail true false $ str acc ch
+                      if (= ch |\)
+                        recur tail true true $ str acc ch
+                        if (= ch "|\"")
+                          recur tail false false $ str acc ch
+                          recur tail true false $ str acc ch
+                    if (= ch |#) (Result :ok acc)
+                      if (= ch "|\"")
+                        recur tail true false $ str acc ch
+                        recur tail false false $ str acc ch
+          :schema $ quote $ Fn String
+            -> $ Result String String
+        'take-brace-block $ %{} 'CodeEntry
+          :doc "|Extract the interior of a balanced '{ ... }' block and return StrPair(:left interior, :right remainder)."
+          :code $ quote $ defn take-brace-block (s allow-nested?)
+            if
+              not $ .starts-with? s |{
+              Result :err "|expected '{' to open block"
+              let
+                  after-open $ .strip-prefix s |{
+                loop
+                    xs $ .chars after-open
+                    depth 1
+                    in-quote? false
+                    escaped? false
+                    consumed 0
+                    acc |
+                  match (destruct-list xs)
+                    (:none) (Result :err "|unclosed '{' block in .unid schema")
+                    (:some ch tail)
+                      if in-quote?
+                        if escaped?
+                          recur tail depth true false (+ consumed 1) (str acc ch)
+                          if (= ch |\)
+                            recur tail depth true true (+ consumed 1) (str acc ch)
+                            if (= ch "|\"")
+                              recur tail depth false false (+ consumed 1) (str acc ch)
+                              recur tail depth true false (+ consumed 1) (str acc ch)
+                        if (= ch "|\"")
+                          recur tail depth true false (+ consumed 1) (str acc ch)
+                          if (= ch |{)
+                            if (not allow-nested?)
+                              Result :err "|nested '{' record blocks are not supported in flat record specifications"
+                              recur tail (+ depth 1) false false (+ consumed 1) (str acc ch)
+                            if (= ch |})
+                              if (= depth 1)
+                                Result :ok $ StrPair :left acc :right $ .slice after-open (+ consumed 1) None
+                                recur tail (- depth 1) false false (+ consumed 1) (str acc ch)
+                              recur tail depth false false (+ consumed 1) (str acc ch)
+          :schema $ quote $ Fn String Bool
+            -> $ Result StrPair String
+        'take-ident-prefix $ %{} 'CodeEntry
+          :doc "|Consume a leading [A-Za-z0-9_]+ token from s, returning StrPair(:left token, :right remainder)."
+          :code $ quote $ defn take-ident-prefix (s)
+            loop
+                xs $ .chars s
+                ident |
+                consumed 0
+              match (destruct-list xs)
+                (:none)
+                  if (.empty? ident) None $ Some $ StrPair :left ident :right |
+                (:some ch tail)
+                  if (ascii-ident-char? ch)
+                    recur tail (str ident ch) (+ consumed 1)
+                    if (.empty? ident) None $ Some $ StrPair :left ident :right (.slice s consumed None)
+          :schema $ quote $ Fn String
+            -> $ Option StrPair
+        'top-level-keyword? $ %{} 'CodeEntry
+          :doc "|Return true when kw begins a top-level .unid schema declaration."
+          :code $ quote $ defn top-level-keyword? (kw)
+            or (= kw |type) (= kw |struct) (= kw |enum) (= kw |table) (= kw |create) (= kw |sequence)
+          :schema $ quote $ Fn String (-> Bool)
+        'valid-column-ident? $ %{} 'CodeEntry
+          :doc "|Return true when s is a valid .unid field/column identifier [A-Za-z_][A-Za-z0-9_]*."
+          :code $ quote $ defn valid-column-ident? (s)
+            match
+              destruct-list $ .chars s
+              (:none) false
+              (:some ch0 tail)
+                if
+                  not $ or (ascii-upper? ch0) (ascii-lower? ch0) (= ch0 |_)
+                  , false $ loop
+                      xs tail
+                    match (destruct-list xs)
+                      (:none) true
+                      (:some ch rest-xs)
+                        if (ascii-ident-char? ch) (recur rest-xs) false
+          :schema $ quote $ Fn String (-> Bool)
+        'valid-type-ident? $ %{} 'CodeEntry
+          :doc "|Return true when s is a valid .unid nominal type identifier starting with an ASCII uppercase letter."
+          :code $ quote $ defn valid-type-ident? (s)
+            match
+              destruct-list $ .chars s
+              (:none) false
+              (:some ch0 tail)
+                if
+                  not $ ascii-upper? ch0
+                  , false $ loop
+                      xs tail
+                    match (destruct-list xs)
+                      (:none) true
+                      (:some ch rest-xs)
+                        if (ascii-ident-char? ch) (recur rest-xs) false
+          :schema $ quote $ Fn String (-> Bool)
+        'validate-query-contract $ %{} 'CodeEntry
+          :doc "|Verify that a static QueryContract projects all required columns of RecordSpec with matching scalar types and compatible optionality."
+          :code $ quote $ defn validate-query-contract (contract spec)
+            loop
+                xs $ :fields spec
+              match (destruct-list xs)
+                (:none) (Result :ok true)
+                (:some f tail)
+                  let
+                      col $ :column-name f
+                    match
+                      find-query-field (:fields contract) col
+                      (:none)
+                        if (:optional? f) (recur tail)
+                          Result :err $ str "|query contract missing required column '" col "|' for struct " $ :struct-name spec
+                      (:some qf)
+                        if
+                          not $ = (:scalar qf) (:scalar f)
+                          Result :err $ str "|query contract type mismatch on column '" col "|' for struct " $ :struct-name spec
+                          if
+                            and
+                              not $ :optional? f
+                              :optional? qf
+                            Result :err $ str "|query contract column '" col "|' is Option, but struct " (:struct-name spec) "| requires a non-optional value"
+                            recur tail
+          :schema $ quote $ Fn QueryContract RecordSpec
+            -> $ Result Bool String
+          :tests $ [] $ %{} 'TestEntry (:name |query-describe-and-response-columns-validation)
+            :code $ quote $ do
+              let
+                  task-spec $ record-spec |Task $ []
+                    field-spec |id (FieldScalar :int) false
+                    field-spec |owner_username (FieldScalar :text) false
+                    field-spec |detail (FieldScalar :text) true
+                  q-json "|{\"version\":2,\"schema\":{\"revision\":\"1\",\"hash\":\"sha256:abc\"},\"query_digest\":\"sha256:def\",\"operation\":\"read\",\"canonical_source\":\"from tasks\\nselect {id, owner_username, detail}\\n\",\"parameters\":[{\"name\":\"id\",\"shape\":{\"kind\":\"int\",\"min\":\"-1\",\"max\":\"1\"}}],\"result\":{\"cardinality\":\"at_most_one\",\"affected_rows\":false,\"fields\":[{\"name\":\"id\",\"shape\":{\"kind\":\"int\",\"min\":\"-1\",\"max\":\"1\"}},{\"name\":\"owner_username\",\"shape\":{\"kind\":\"text\",\"encoding\":\"utf-8\"}},{\"name\":\"detail\",\"shape\":{\"kind\":\"option\",\"item\":{\"kind\":\"text\",\"encoding\":\"utf-8\"}}}]}}"
+                  missing-req-spec $ record-spec |BadTask $ []
+                    field-spec |id (FieldScalar :int) false
+                    field-spec |missing_col (FieldScalar :bool) false
+                  type-mismatch-spec $ record-spec |WrongTypeTask $ []
+                    field-spec |id (FieldScalar :text) false
+                  opt-mismatch-spec $ record-spec |NonOptDetailTask $ []
+                    field-spec |id (FieldScalar :int) false
+                    field-spec |owner_username (FieldScalar :text) false
+                    field-spec |detail (FieldScalar :text) false
+                  good-cols $ [] (ColumnMeta :name |id :ty |int) (ColumnMeta :name |owner_username :ty |text) (ColumnMeta :name |detail :ty "|option text")
+                  omitted-opt-cols $ [] (ColumnMeta :name |id :ty |int) (ColumnMeta :name |owner_username :ty |text)
+                  bad-cols $ [] (ColumnMeta :name |id :ty |text) (ColumnMeta :name |owner_username :ty |text)
+                match (parse-query-describe-json q-json)
+                  (:err msg) (assert= msg |unexpected)
+                  (:ok contract)
+                    do
+                      assert= (:operation contract) |read
+                      assert= (:cardinality contract) |at_most_one
+                      assert=
+                        .len $ :parameters contract
+                        , 1
+                      assert= (validate-query-contract contract task-spec) (Result :ok true)
+                      assert=
+                        .err? $ validate-query-contract contract missing-req-spec
+                        , true
+                      assert=
+                        .err? $ validate-query-contract contract type-mismatch-spec
+                        , true
+                      assert=
+                        .err? $ validate-query-contract contract opt-mismatch-spec
+                        , true
+                assert= (validate-response-columns task-spec good-cols) (Result :ok true)
+                assert= (validate-response-columns task-spec omitted-opt-cols) (Result :ok true)
+                assert=
+                  .err? $ validate-response-columns task-spec bad-cols
+                  , true
+                assert=
+                  .err? $ validate-response-columns missing-req-spec good-cols
+                  , true
+                , true
+        'validate-response-columns $ %{} 'CodeEntry
+          :doc "|Validate a runtime or mock UnidResponse :columns list against a RecordSpec before decoding rows."
+          :code $ quote $ defn validate-response-columns (spec columns)
+            loop
+                xs $ :fields spec
+              match (destruct-list xs)
+                (:none) (Result :ok true)
+                (:some f tail)
+                  let
+                      col $ :column-name f
+                    match (find-column-meta columns col)
+                      (:none)
+                        if (:optional? f) (recur tail)
+                          Result :err $ str "|response columns missing required column '" col "|' for struct " $ :struct-name spec
+                      (:some cm)
+                        let
+                            raw-ty $ if
+                              .starts-with? (:ty cm) "|option "
+                              str |Option<
+                                trim $ .strip-prefix (:ty cm) "|option "
+                                , |>
+                              :ty cm
+                          match (parse-unid-field-type raw-ty)
+                            (:err msg)
+                              Result :err $ str "|incompatible response column '" col "|' type '" (:ty cm) "|': " msg
+                            (:ok parsed)
+                              if
+                                not $ = (:scalar parsed) (:scalar f)
+                                Result :err $ str "|response column '" col "|' scalar mismatch for struct " $ :struct-name spec
+                                if
+                                  and
+                                    not $ :optional? f
+                                    :optional? parsed
+                                  Result :err $ str "|response column '" col "|' is optional, but struct " (:struct-name spec) "| requires non-optional"
+                                  recur tail
+          :schema $ quote $ Fn RecordSpec (List ColumnMeta)
+            -> $ Result Bool String
+      :ns $ %{} 'NsEntry $ :code
+        quote $ ns unionid.codegen $ :require
+          unionid.wire :refer $ require-json-array-field require-json-bool-field require-json-object-field require-json-string-field
+          unionid.protocol :refer $ ColumnMeta
     'unionid.http-smoke $ %{} 'FileEntry
       :defs $ {}
         'empty-http-headers $ %{} 'CodeEntry
@@ -426,6 +1747,7 @@
           unionid.mock :refer $ empty-mock-store with-mock-rows
           unionid.wasi :refer $ default-client-config
           unionid.client :refer $ execute-backend mock-backend
+          unionid.codegen :refer $ parse-unid-type-defs gen-record-module-cirru
     'unionid.mock $ %{} 'FileEntry
       :defs $ {}
         'UnidMockRule $ %{} 'CodeEntry
@@ -2199,6 +3521,46 @@
                       recur rest-fields $ .merge acc $ {} (k decoded)
           :schema $ quote $ Fn (Map String JsonValue)
             -> $ Result (Map String UnidValue) String
+        'map-decode-rows $ %{} 'CodeEntry
+          :doc "|Decode a list of wire rows sequentially using a typed row decoder, returning the first failure prefixed with its 0-based row index."
+          :code $ quote $ defn map-decode-rows (rows decoder)
+            loop
+                xs rows
+                idx 0
+                acc $ assert-type ([]) (List T)
+              match (destruct-list xs)
+                (:none) (Result :ok acc)
+                (:some row tail)
+                  match (decoder row)
+                    (:ok item)
+                      recur tail (+ idx 1) (.append acc item)
+                    (:err msg)
+                      Result :err $ str "|row " (.to-string idx) "|: " msg
+          :schema $ quote $ Fn
+            List $ Map String UnidValue
+            Fn (Map String UnidValue)
+              -> $ Result T String
+            -> $ Result (List T) String
+            :generics T
+          :tests $ [] $ %{} 'TestEntry (:name |batch-row-decoding-and-short-circuit)
+            :code $ quote $ do
+              let
+                  good-rows $ []
+                    {} $ |id $ unid-int 10
+                    {} $ |id $ unid-int 20
+                  bad-rows $ []
+                    {} $ |id $ unid-int 10
+                    {} $ |id $ unid-text |bad
+                  decode-id $ fn (r)
+                    fn-type $ Fn (Map String UnidValue)
+                      -> $ Result Number String
+                    row-safe-int r |id
+                assert= (map-decode-rows good-rows decode-id)
+                  Result :ok $ [] 10 20
+                assert=
+                  .err? $ map-decode-rows bad-rows decode-id
+                  , true
+                , true
         'parse-finite-float $ %{} 'CodeEntry
           :doc "|Parse a finite decimal float string, rejecting whitespace-padded, NaN, and infinite values."
           :code $ quote $ defn parse-finite-float (s)
@@ -2383,6 +3745,52 @@
                   Result :ok $ Some true
                 assert=
                   .err? $ row-opt-bool row |wrong_col
+                  , true
+                , true
+        'row-opt-float $ %{} 'CodeEntry
+          :doc "|Extract an optional finite float Number from row column col, returning Result :ok None for missing, null, or Option None values."
+          :code $ quote $ defn row-opt-float (row col)
+            match (.get row col)
+              (:none) (Result :ok None)
+              (:some v)
+                match (unwrap-opt-value v)
+                  (:none) (Result :ok None)
+                  (:some u)
+                    match u
+                      (:float-str s)
+                        match (parse-finite-float s)
+                          (:ok n)
+                            Result :ok $ Some n
+                          (:err msg) (Result :err msg)
+                      _ $ Result :err $ str "|column '" col "|' is not an optional float wire value"
+          :schema $ quote $ Fn (Map String UnidValue) String
+            -> $ Result (Option Number) String
+          :tests $ [] $ %{} 'TestEntry (:name |optional-float-decoding)
+            :code $ quote $ do
+              let
+                  row $ {}
+                    |null_col $ unid-null
+                    |none_col $ unid-none
+                    |some_col $ unid-some $ unid-float 3.5
+                    |direct_col $ unid-float -1.25
+                    |named_col $ unid-named |11 $ unid-some
+                      unid-named |12 $ unid-float-str |2.5
+                    |wrong_col $ unid-text |oops
+                    |nan_col $ unid-some $ unid-float-str |NaN
+                assert= (row-opt-float row |missing_col) (Result :ok None)
+                assert= (row-opt-float row |null_col) (Result :ok None)
+                assert= (row-opt-float row |none_col) (Result :ok None)
+                assert= (row-opt-float row |some_col)
+                  Result :ok $ Some 3.5
+                assert= (row-opt-float row |direct_col)
+                  Result :ok $ Some -1.25
+                assert= (row-opt-float row |named_col)
+                  Result :ok $ Some 2.5
+                assert=
+                  .err? $ row-opt-float row |wrong_col
+                  , true
+                assert=
+                  .err? $ row-opt-float row |nan_col
                   , true
                 , true
         'row-opt-int $ %{} 'CodeEntry
@@ -2650,6 +4058,59 @@
         'unid-null $ %{} 'CodeEntry (:doc "|Construct a UnidValue :null wire value.")
           :code $ quote $ defn unid-null () (UnidValue :null)
           :schema $ quote $ Fn (-> UnidValue)
+        'unid-opt-bool $ %{} 'CodeEntry
+          :doc "|Encode an Option<Bool> as UnidValue :option (:none or :some :bool)."
+          :code $ quote $ defn unid-opt-bool (opt)
+            match opt
+              (:none) (unid-none)
+              (:some b)
+                unid-some $ unid-bool b
+          :schema $ quote $ Fn (Option Bool) (-> UnidValue)
+        'unid-opt-float $ %{} 'CodeEntry
+          :doc "|Encode an Option<Number> finite float as UnidValue :option (:none or :some :float-str)."
+          :code $ quote $ defn unid-opt-float (opt)
+            match opt
+              (:none) (unid-none)
+              (:some n)
+                unid-some $ unid-float n
+          :schema $ quote $ Fn (Option Number) (-> UnidValue)
+        'unid-opt-int $ %{} 'CodeEntry
+          :doc "|Encode an Option<Number> safe integer as UnidValue :option (:none or :some :int-str)."
+          :code $ quote $ defn unid-opt-int (opt)
+            match opt
+              (:none) (unid-none)
+              (:some n)
+                unid-some $ unid-int n
+          :schema $ quote $ Fn (Option Number) (-> UnidValue)
+        'unid-opt-text $ %{} 'CodeEntry
+          :doc "|Encode an Option<String> as UnidValue :option (:none or :some :text)."
+          :code $ quote $ defn unid-opt-text (opt)
+            match opt
+              (:none) (unid-none)
+              (:some s)
+                unid-some $ unid-text s
+          :schema $ quote $ Fn (Option String) (-> UnidValue)
+          :tests $ [] $ %{} 'TestEntry (:name |optional-scalar-encoders-roundtrip)
+            :code $ quote $ do
+              let
+                  row $ {}
+                    |a $ unid-opt-int $ Some 42
+                    |b $ unid-opt-int None
+                    |c $ unid-opt-float $ Some 1.5
+                    |d $ unid-opt-bool $ Some false
+                    |e $ unid-opt-text $ Some |hello
+                    |f $ unid-opt-text None
+                assert= (row-opt-int row |a)
+                  Result :ok $ Some 42
+                assert= (row-opt-int row |b) (Result :ok None)
+                assert= (row-opt-float row |c)
+                  Result :ok $ Some 1.5
+                assert= (row-opt-bool row |d)
+                  Result :ok $ Some false
+                assert= (row-opt-str row |e)
+                  Result :ok $ Some |hello
+                assert= (row-opt-str row |f) (Result :ok None)
+                , true
         'unid-record $ %{} 'CodeEntry
           :doc "|Construct a UnidValue :record wire value from named fields."
           :code $ quote $ defn unid-record (fields) (UnidValue :record fields)
