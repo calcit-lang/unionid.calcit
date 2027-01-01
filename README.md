@@ -1,6 +1,6 @@
 # unionid.calcit
 
-在线浏览源码：<a href="https://repo.calcit-lang.org/calcit-viewer/?repo=calcit-lang/unionid.calcit" target="_blank" rel="noopener noreferrer">Calcit Viewer</a>。
+在线浏览源码：<a href="https://viewer.calcit-lang.org/?repo=calcit-lang/unionid.calcit" target="_blank" rel="noopener noreferrer">Calcit Viewer</a>。
 
 面向 `worktools/unionid` HTTP v1 数据协议（`POST /v1/query` 与 `GET /v1/health`）的纯 Static-Core Calcit 名义类型客户端库。全库保持 100% `full` 静态类型覆盖、零 `Dynamic` 与零 `@calcit/procs` 依赖，支持在 Native、JavaScript 与 WASM/WASI 后端共享同一套无损协议编解码、行提取器、有界游标自动分页与内存级 Mock 单元测试后端，并通过标准 WASI 有界出站接口 `calcit:http/upstream@0.1.0` 访问具名 `unionid` 服务。
 
@@ -16,7 +16,7 @@
   - `unionid.wire`：`UnidValue` 与 `JsonValue` 之间的无损 v1 编解码（64 位 `i64` 十进制字符串、有限 `f64` 字符串、显式区分 `null` 与 `Option :none`、`list`/`tuple`/`record`/`variant`/`named`）、按列类型提取器（含可选列提取器 `row-opt-int`、`row-opt-float`、`row-opt-str`、`row-opt-bool` 与可选编码器 `unid-opt-int`、`unid-opt-float`、`unid-opt-bool`、`unid-opt-text`，自动剥离服务端 catalog 返回的 `:named` 包装）及批量解码器 `map-decode-rows`。
   - `unionid.protocol`：`UnidRequest`、`UnidResponse`、`UnidError`、`PageDirection`/`PageSpec`/`PageInfo`、`SchemaIdentity`、`IdempotencyInfo`、`ColumnMeta`、`HealthStatus` 名义结构与 JSON 编解码，支持 `query-request`、`script-request`（多语句按 `\n` 拼装为单事务原子脚本）、`with-param` / `with-params`（一次性批量绑定 `Map String UnidValue` 参数）、`take-page-clause`（1-based 闭区间 `take <start>..=<end>`）、`count-query-source`（固定生成合法 `aggregate { row_count = count }`）、`list-page-query-source`、`decode-count-response`，以及 `first-row`、`expect-single-row`（`0` 行返回 `:code |not_found`，多行返回 `:code |multiple_rows`）、`replayed-write?` 与有界分页聚合器 `collect-pages-with`（达到 `max-pages` 仍有后续页时返回 `:code |pagination_limit_exceeded`）。
   - `unionid.mock`：纯 Static-Core 内存测试存储 `UnidMockRule`、`UnidMockStore` 与构建器（`empty-mock-store`、`with-mock-rows`、`with-mock-response`、`with-mock-error`、`with-mock-cursor-response`、`with-mock-default-response`、`with-mock-healthy`、`with-mock-read-only`、`with-mock-replayed-key`、`mock-execute`、`mock-health`），自动回显 `:request-id` 并支持幂等重放与多页游标模拟。
-  - `unionid.codegen`：纯 Static-Core `.unid` 声明式 Schema（`type Name = { ... }` / `struct Name { ... }`）与 `unionid schema describe` / `unionid schema check --format json` 解析器（`FieldScalar`、`FieldSpec`、`RecordSpec`、`parse-unid-type-defs`、`parse-schema-json`），自动完成数据库 `snake_case` 列名到 Calcit `:kebab-case` 字段名的确定性映射，零运行时反射生成 `defstruct`、`decode-*-row`（扁平 `let?` + 显式 `fn-type`）与 `encode-*-row` Cirru 源码（`gen-defstruct-cirru`、`gen-decode-row-cirru`、`gen-encode-row-cirru`、`gen-record-defs`、`gen-record-module-cirru`、`gen-wire-refer-cirru`），并提供 `unionid query describe` 静态契约与响应列元数据校验器（`QueryContract`、`parse-query-describe-json`、`validate-query-contract`、`validate-response-columns`）。
+  - `unionid.codegen`：纯 Static-Core `.unid` 声明式 Schema（`type Name = { ... }` / `struct Name { ... }`）与 `unionid schema describe` / `unionid schema check --format json` 解析器（`FieldScalar`、`FieldSpec`、`RecordSpec`、`parse-unid-type-defs`、`parse-schema-json`），自动完成数据库 `snake_case` 列名到 Calcit `:kebab-case` 字段名的确定性映射，零运行时反射生成 `defstruct`、`decode-*-row`（扁平 `let?` + 显式函数类型签名）与 `encode-*-row` Cirru 源码（`gen-defstruct-cirru`、`gen-decode-row-cirru`、`gen-encode-row-cirru`、`gen-record-defs`、`gen-record-module-cirru`、`gen-wire-refer-cirru`），并提供 `unionid query describe` 静态契约与响应列元数据校验器（`QueryContract`、`parse-query-describe-json`、`validate-query-contract`、`validate-response-columns`）。
   - `unionid.wasi`：基于 `calcit:http/upstream@0.1.0` `send-to` 的有界同步客户端配置 `UnidClientConfig`、`execute`（`POST /v1/query`）与 `health`（`GET /v1/health`），统一收敛 Bearer 鉴权、`401`/`4xx`/`5xx` 及 `UpstreamErr`。
   - `unionid.client`：多态传输枚举 `UnidBackend`（`(:wasi UnidClientConfig)` 与 `(:mock UnidMockStore)`）及统一调用入口 `wasi-backend`、`mock-backend`、`execute-backend`、`execute-script`（单次往返执行多语句原子脚本与批量参数绑定）、`health-backend`、`collect-pages`、`next-id-from-table`、`db-count-rows`、`db-list-page`（强制附加 `take <start>..=<end>` 防止无界扫描），让业务层代码无需拉起外部 `unionid server` 即可在 `calcit test --backend native,js,wasm` 中执行纯函数单元测试。
 - **非职责**：
@@ -210,7 +210,7 @@ let
 
 ### 5. 使用 `unionid.codegen` 零反射生成 `defstruct` / 行编解码器并校验查询契约
 
-从同一份 `.unid` 声明式 Schema（或 `unionid schema describe` JSON）生成带完整 `fn-type` 签名的 `defstruct`、`decode-*-row` 与 `encode-*-row` Cirru 定义，消除 WASI Web 应用中 `.unid` 表结构、Calcit 名义类型与手工行提取器之间的三处重复维护，并通过 `parse-query-describe-json` / `validate-query-contract` / `validate-response-columns` 在离线 CI 或单元测试中静态拦截列缺失与标量类型漂移：
+从同一份 `.unid` 声明式 Schema（或 `unionid schema describe` JSON）生成带完整函数类型签名的 `defstruct`、`decode-*-row` 与 `encode-*-row` Cirru 定义，消除 WASI Web 应用中 `.unid` 表结构、Calcit 名义类型与手工行提取器之间的三处重复维护，并通过 `parse-query-describe-json` / `validate-query-contract` / `validate-response-columns` 在离线 CI 或单元测试中静态拦截列缺失与标量类型漂移：
 
 ```cirru
 ns demo.codegen $ :require
